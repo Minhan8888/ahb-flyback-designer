@@ -1,0 +1,100 @@
+import { DESIGN_PRESETS, SWITCH_LIBRARY, RECTIFIER_LIBRARY } from '../js/presets.js';
+import {
+  synthesizeDesign,
+  solveOperatingPoint,
+  sweepDeadTime21,
+  sweepLoadEfficiency,
+  computeZvsMatrix,
+  evaluateAllPdos
+} from '../js/ahb-engine.js';
+
+function getSwitch(id) {
+  return [...SWITCH_LIBRARY.gan, ...SWITCH_LIBRARY.si].find(s => s.id === id);
+}
+function getRect(type, id) {
+  return RECTIFIER_LIBRARY[type].find(r => r.id === id);
+}
+
+let allPassed = true;
+function assert(cond, msg) {
+  if (!cond) {
+    console.error('FAIL:', msg);
+    allPassed = false;
+  } else {
+    console.log('PASS:', msg);
+  }
+}
+
+for (const [key, preset] of Object.entries(DESIGN_PRESETS)) {
+  console.log(`\n========== Testing Preset: ${key} (${preset.name}) ==========`);
+  const sw = getSwitch(preset.switchPresetId);
+  const rect = getRect(preset.rectifierType, preset.rectifierPresetId);
+
+  const spec = { ...preset, sw1: sw, sw2: sw, rect };
+  const synth = synthesizeDesign(spec);
+  console.log('Synthesized:', {
+    N: synth.N, Np: synth.Np, Ns: synth.Ns,
+    Lm_uH: synth.Lm_uH, Lr_uH: synth.Lr_uH, Cr_nF: synth.Cr_nF, Co_uF: synth.Co_uF,
+    fr_kHz: synth.fr_kHz.toFixed(1), td21_ns: synth.td21_ns, td12_ns: synth.td12_ns
+  });
+
+  const params = { ...spec, ...synth };
+  const res = solveOperatingPoint(params, { vin: params.vinNom, vo: params.vo, io: params.io, includeWaveforms: true });
+
+  console.log('Operating Point:', {
+    fs_kHz: res.timing.fs_kHz.toFixed(1),
+    D: (res.timing.D * 100).toFixed(1) + '%',
+    secZcs: res.timing.secReachedZcs,
+    iSecAvg: res.currents.iSecAvg.toFixed(3) + 'A (target ' + params.io + 'A)',
+    iLmAvg: res.currents.iLmAvg.toFixed(3) + 'A (theory Io/N=' + (params.io / params.N).toFixed(3) + 'A)',
+    iLmMin: res.currents.iLmMin.toFixed(2) + 'A',
+    iLmMax: res.currents.iLmMax.toFixed(2) + 'A',
+    vCrAvg: res.voltages.vCrAvg.toFixed(1) + 'V',
+    vCrRipplePP: res.voltages.vCrRipplePP.toFixed(1) + 'V',
+    cTotal_pF: res.capacitances.cTotal_pF.toFixed(1),
+    cdRefl_pF: res.capacitances.cdReflected_pF.toFixed(1),
+    s1Zvs: res.zvs.s1.zvsStatus,
+    s1VdsOn: res.zvs.s1.vDs1On.toFixed(1) + 'V',
+    td21Win: res.zvs.s1.tdMin !== null ? `[${(res.zvs.s1.tdMin * 1e9).toFixed(0)}ns, ${res.zvs.s1.tdMax ? (res.zvs.s1.tdMax * 1e9).toFixed(0) : 'inf'}ns]` : 'NO ZVS',
+    s2Zvs: res.zvs.s2.zvsStatus,
+    pLoss: res.losses.pLossTotal.toFixed(2) + 'W',
+    eff: res.losses.efficiency.toFixed(2) + '%',
+    bPeak: res.magnetics.bPeak_T.toFixed(3) + 'T'
+  });
+
+  // Check current regulation accuracy
+  const ioErrPct = Math.abs(res.currents.iSecAvg - params.io) / params.io * 100;
+  assert(ioErrPct < 3.0, `[${key}] Output current accuracy ${ioErrPct.toFixed(2)}% < 3%`);
+  // Check efficiency sanity (85% - 98%)
+  assert(res.losses.efficiency > 85 && res.losses.efficiency < 98.5, `[${key}] Realistic efficiency: ${res.losses.efficiency.toFixed(2)}%`);
+  // Check S1 & S2 ZVS achieved at nominal design point!
+  assert(res.zvs.s1.zvsStatus === 'full', `[${key}] S1 achieves full ZVS at nominal design point`);
+  assert(res.zvs.s2.zvsStatus === 'full', `[${key}] S2 achieves full ZVS at nominal design point`);
+  // Check waveforms exist & have no NaNs
+  const hasNaN = res.waveforms.vSw.some(Number.isNaN) || res.waveforms.iLr.some(Number.isNaN);
+  assert(!hasNaN, `[${key}] No NaN in waveforms`);
+
+  // Check dead-time sweep
+  const sweep = sweepDeadTime21(params, res);
+  assert(sweep.items.length === 64, `[${key}] Dead-time sweep returned 64 points`);
+  const shortTd = sweep.items[0]; // 15ns should have partial/hard switching!
+  assert(shortTd.vDs1On > 10, `[${key}] Very short td21 (15ns) shows incomplete ZVS (Vds1=${shortTd.vDs1On.toFixed(1)}V)`);
+
+  // Check PDO sweep if multi-output
+  if (params.outputMode === 'multi') {
+    const pdos = evaluateAllPdos(params, params.vinNom);
+    console.log('PDO Summary:', pdos.map(p => `${p.label}: fs=${p.fs_kHz.toFixed(0)}kHz, D=${(p.D * 100).toFixed(0)}%, S1=${p.s1Zvs}, eff=${p.efficiency.toFixed(1)}%`).join(' | '));
+    assert(pdos.every(p => p.efficiency > 75 && p.efficiency < 99), `[${key}] All PDO efficiencies valid`);
+  }
+
+  // Check ZVS matrix and efficiency curves
+  const mat = computeZvsMatrix(params, params.vo, params.io);
+  assert(mat.rows.length === 5 && mat.rows[0].cells.length === 5, `[${key}] 5x5 ZVS matrix generated`);
+  const effCurves = sweepLoadEfficiency(params, params.vo, params.io);
+  assert(effCurves.length === 3 && effCurves[0].points.length === 10, `[${key}] 3x10 efficiency curves generated`);
+}
+
+if (!allPassed) {
+  process.exit(1);
+}
+console.log('\nALL PHYSICS VERIFICATION TESTS PASSED!');

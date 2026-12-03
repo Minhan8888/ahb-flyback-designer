@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AHB Flyback 電源設計與損耗分析工具 | Asymmetrical Half-Bridge Designer</title>
+  <meta name="description" content="不對稱半橋返馳式轉換器（AHB Flyback）線上設計程式：從電源規格自動合成變壓器與諧振槽參數（N、Lm、Lr、Cr、Co），深度分析 ZVS 邊界、Dead Time 優化（計入 Cds1、Cds2 與反射 Cd/N²）、Si MOSFET / GaN HEMT 開關損耗與效率曲線。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">AHB</div>
+      <div class="brand-text">
+        <h1>AHB Flyback 電源設計與損耗分析工具</h1>
+        <p>Asymmetrical Half-Bridge Flyback · 參數合成 · ZVS &amp; Dead Time 優化 · Switching Loss 模擬</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <select id="preset-select" class="preset-select" aria-label="選擇預設設計方案"></select>
+      <button type="button" id="btn-auto-design" class="btn btn-primary" title="依據左側輸入規格重新計算 N, Lm, Lr, Cr, Co 與建議 Dead Time">
+        重新自動設計參數
+      </button>
+      <button type="button" id="btn-export-json" class="btn" title="匯出目前設計參數為 JSON 檔案">匯出 JSON</button>
+      <button type="button" id="btn-import-json" class="btn" title="載入先前的 JSON 參數檔">載入 JSON</button>
+      <input type="file" id="file-import-json" accept="application/json" hidden />
+      <button type="button" id="btn-print-report" class="btn" title="列印或另存 PDF 工程報告">列印報告</button>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <!-- Interactive Circuit Topology Strip -->
+    <section class="schematic-card" aria-label="AHB Flyback 電路架構圖">
+      <div class="schematic-header">
+        <span class="schematic-title">AHB Flyback 電路架構（即時標註零件參數與 ZVS 狀態）</span>
+        <span class="schematic-hint">點擊電路中任一元件區塊可快速跳至對應參數設定</span>
+      </div>
+      <div id="schematic-container" class="schematic-body"></div>
+    </section>
+
+    <!-- Two-Column Engineering Workbench -->
+    <div class="workbench">
+      <!-- LEFT COLUMN: Specifications & Component Parameters -->
+      <aside class="sidebar-col" aria-label="規格與零件參數設定">
+        <!-- 1. System Specifications & Control Mode -->
+        <details id="sec-spec" class="param-section" open>
+          <summary>
+            <span>1. 系統規格與控制模式</span>
+            <span class="sec-tag">SPEC / CTRL</span>
+          </summary>
+          <div class="param-body">
+            <div class="field">
+              <label>輸出型態 (Output Profile)</label>
+              <div class="seg-control" role="group" aria-label="輸出型態切換">
+                <button type="button" id="btn-mode-single" class="seg-btn" data-output-mode="single">單組固定輸出</button>
+                <button type="button" id="btn-mode-multi" class="seg-btn active" data-output-mode="multi">多組輸出 (USB-PD/PPS)</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>控制模式 (Control Scheme)</label>
+              <div class="seg-control" role="group" aria-label="控制模式切換">
+                <button type="button" id="btn-ctrl-vf" class="seg-btn active" data-control-mode="variable_freq">變頻諧振 ZVS</button>
+                <button type="button" id="btn-ctrl-ff" class="seg-btn" data-control-mode="fixed_freq">固定頻率 PWM</button>
+              </div>
+            </div>
+
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-vin-min">Vin_min <span class="unit">V</span></label>
+                <input id="in-vin-min" type="number" step="5" min="40" max="600" />
+              </div>
+              <div class="field">
+                <label for="in-vin-nom">Vin_nom <span class="unit">V</span></label>
+                <input id="in-vin-nom" type="number" step="5" min="40" max="600" />
+              </div>
+              <div class="field">
+                <label for="in-vin-max">Vin_max <span class="unit">V</span></label>
+                <input id="in-vin-max" type="number" step="5" min="40" max="600" />
+              </div>
+            </div>
+
+            <!-- Single Output Inputs -->
+            <div id="single-output-fields" class="field-grid-2">
+              <div class="field">
+                <label for="in-vo">輸出電壓 Vo <span class="unit">V</span></label>
+                <input id="in-vo" type="number" step="0.5" min="3.3" max="120" />
+              </div>
+              <div class="field">
+                <label for="in-io">額定電流 Io <span class="unit">A</span></label>
+                <input id="in-io" type="number" step="0.1" min="0.2" max="40" />
+              </div>
+            </div>
+
+            <!-- Multi-Output PDO Table -->
+            <div id="multi-output-fields" class="field">
+              <label>
+                <span>USB-PD / PPS 輸出組態（點擊列切換檢視）</span>
+                <button type="button" id="btn-add-pdo" class="btn btn-sm">+ 新增 PDO</button>
+              </label>
+              <div id="pdo-editor-list" class="pdo-list"></div>
+            </div>
+
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-fs-nom">fs_nom <span class="unit">kHz</span></label>
+                <input id="in-fs-nom" type="number" step="5" min="30" max="500" />
+              </div>
+              <div class="field">
+                <label for="in-fs-min">fs_min <span class="unit">kHz</span></label>
+                <input id="in-fs-min" type="number" step="5" min="25" max="400" />
+              </div>
+              <div class="field">
+                <label for="in-fs-max">fs_max <span class="unit">kHz</span></label>
+                <input id="in-fs-max" type="number" step="5" min="40" max="600" />
+              </div>
+            </div>
+
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-dmax">目標 Dmax <span class="unit">-</span></label>
+                <input id="in-dmax" type="number" step="0.01" min="0.25" max="0.60" />
+              </div>
+              <div class="field">
+                <label for="in-lrlm">目標 Lr/Lm <span class="unit">-</span></label>
+                <input id="in-lrlm" type="number" step="0.005" min="0.02" max="0.20" />
+              </div>
+              <div class="field">
+                <label for="in-zvs-margin">ZVS 電流裕度 <span class="unit">A</span></label>
+                <input id="in-zvs-margin" type="number" step="0.05" min="0.05" max="2.5" />
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- 2. Dead Time Settings (Highlighted for Direct Interactive Tuning) -->
+        <details id="sec-deadtime" class="param-section" open>
+          <summary>
+            <span>2. Dead Time 死區時間設定</span>
+            <span class="sec-tag">ZVS WINDOW</span>
+          </summary>
+          <div class="param-body">
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="range-td21">td(S2→S1) 高側開通死區</label>
+                <span id="val-td21" class="val-pill">130 ns</span>
+              </div>
+              <input id="range-td21" type="range" min="15" max="500" step="5" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="range-td12">td(S1→S2) 低側開通死區</label>
+                <span id="val-td12" class="val-pill">60 ns</span>
+              </div>
+              <input id="range-td12" type="range" min="15" max="350" step="5" />
+            </div>
+
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button type="button" id="btn-apply-opt-td" class="btn btn-ok btn-sm" style="flex:1;">
+                套用目前工況最佳 Dead Time
+              </button>
+            </div>
+            <div id="dt-quick-summary" class="mini-note"></div>
+          </div>
+        </details>
+
+        <!-- 3. Primary Switches S1 / S2 (Si MOSFET vs GaN HEMT) -->
+        <details id="sec-switches" class="param-section" open>
+          <summary>
+            <span>3. 主開關 S1 / S2 模型（Si / GaN）</span>
+            <span class="sec-tag">S1, S2, Cds</span>
+          </summary>
+          <div class="param-body">
+            <div class="seg-control" role="group" aria-label="開關元件技術切換">
+              <button type="button" id="btn-tech-gan" class="seg-btn active" data-sw-tech="gan">GaN HEMT</button>
+              <button type="button" id="btn-tech-si" class="seg-btn" data-sw-tech="si">Si MOSFET</button>
+            </div>
+
+            <div class="field">
+              <label for="select-sw-preset">典型開關元件模板</label>
+              <select id="select-sw-preset"></select>
+            </div>
+
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-sw-rdson">Rds(on)25° <span class="unit">mΩ</span></label>
+                <input id="in-sw-rdson" type="number" step="5" min="5" max="2000" />
+              </div>
+              <div class="field">
+                <label for="in-sw-cotr">Cds(tr) <span class="unit">pF</span></label>
+                <input id="in-sw-cotr" type="number" step="2" min="5" max="1500" />
+              </div>
+              <div class="field">
+                <label for="in-sw-coer">Cds(er) <span class="unit">pF</span></label>
+                <input id="in-sw-coer" type="number" step="2" min="5" max="1500" />
+              </div>
+            </div>
+
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-sw-qg">Qg <span class="unit">nC</span></label>
+                <input id="in-sw-qg" type="number" step="0.5" min="0.5" max="200" />
+              </div>
+              <div class="field">
+                <label for="in-sw-tf">關斷 tf <span class="unit">ns</span></label>
+                <input id="in-sw-tf" type="number" step="1" min="1" max="150" />
+              </div>
+              <div class="field">
+                <label for="in-sw-vsd">Vsd (3Q/體) <span class="unit">V</span></label>
+                <input id="in-sw-vsd" type="number" step="0.1" min="0.4" max="6" />
+              </div>
+            </div>
+
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-sw-qrr">Qrr <span class="unit">nC</span></label>
+                <input id="in-sw-qrr" type="number" step="10" min="0" max="2000" />
+              </div>
+              <div class="field">
+                <label for="in-sw-tj">接面溫度 Tj <span class="unit">°C</span></label>
+                <input id="in-sw-tj" type="number" step="5" min="25" max="150" />
+              </div>
+              <div class="field">
+                <label for="in-cstray">繞組雜散 C <span class="unit">pF</span></label>
+                <input id="in-cstray" type="number" step="2" min="0" max="200" />
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- 4. Secondary Rectifier (Diode / SR MOSFET + Cd) -->
+        <details id="sec-rect" class="param-section">
+          <summary>
+            <span>4. 二次側整流器模型（D / SR 與 Cd）</span>
+            <span class="sec-tag">D, SR, Cd</span>
+          </summary>
+          <div class="param-body">
+            <div class="seg-control" role="group" aria-label="二次側整流型態切換">
+              <button type="button" id="btn-rect-diode" class="seg-btn" data-rect-type="diode">二極體 (Diode)</button>
+              <button type="button" id="btn-rect-sr" class="seg-btn active" data-rect-type="sr">同步整流 (SR)</button>
+            </div>
+
+            <div class="field">
+              <label for="select-rect-preset">整流元件模板</label>
+              <select id="select-rect-preset"></select>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="in-rect-cd">寄生電容 Cd <span class="unit">pF</span></label>
+                <input id="in-rect-cd" type="number" step="20" min="10" max="5000" />
+              </div>
+              <div class="field" id="wrap-rect-vf">
+                <label for="in-rect-vf">正向壓降 Vf <span class="unit">V</span></label>
+                <input id="in-rect-vf" type="number" step="0.05" min="0.2" max="2.5" />
+              </div>
+              <div class="field" id="wrap-rect-rdson" style="display:none;">
+                <label for="in-rect-rdson">SR Rds(on) <span class="unit">mΩ</span></label>
+                <input id="in-rect-rdson" type="number" step="0.5" min="0.5" max="100" />
+              </div>
+            </div>
+
+            <div id="cd-reflect-note" class="mini-note"></div>
+          </div>
+        </details>
+
+        <!-- 5. Synthesized Passive Tank & Transformer Parameters (Editable What-If) -->
+        <details id="sec-tank" class="param-section">
+          <summary>
+            <span>5. 變壓器與諧振槽參數（可手動微調）</span>
+            <span class="sec-tag">N, Lm, Lr, Cr</span>
+          </summary>
+          <div class="param-body">
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="in-n">匝比 N <span class="unit">Np/Ns</span></label>
+                <input id="in-n" type="number" step="0.05" min="1" max="25" />
+              </div>
+              <div class="field">
+                <label for="in-lm">激磁 Lm <span class="unit">µH</span></label>
+                <input id="in-lm" type="number" step="5" min="15" max="2500" />
+              </div>
+              <div class="field">
+                <label for="in-lr">漏感 Lr <span class="unit">µH</span></label>
+                <input id="in-lr" type="number" step="0.5" min="0.5" max="300" />
+              </div>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="in-cr">諧振電容 Cr <span class="unit">nF</span></label>
+                <input id="in-cr" type="number" step="1" min="2" max="1000" />
+              </div>
+              <div class="field">
+                <label for="in-co">輸出電容 Co <span class="unit">µF</span></label>
+                <input id="in-co" type="number" step="50" min="22" max="10000" />
+              </div>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="select-core">磁芯尺寸 (鐵損與 Bmax)</label>
+                <select id="select-core"></select>
+              </div>
+              <div class="field">
+                <label for="in-np">一次側匝數 Np <span class="unit">turns</span></label>
+                <input id="in-np" type="number" step="1" min="4" max="120" />
+              </div>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="in-rac-pri">一次側 Rac <span class="unit">Ω</span></label>
+                <input id="in-rac-pri" type="number" step="0.02" min="0.01" max="5" />
+              </div>
+              <div class="field">
+                <label for="in-rac-sec">二次側 Rac <span class="unit">Ω</span></label>
+                <input id="in-rac-sec" type="number" step="0.002" min="0.001" max="1" />
+              </div>
+            </div>
+
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="in-esr-cr">Cr ESR <span class="unit">Ω</span></label>
+                <input id="in-esr-cr" type="number" step="0.005" min="0.001" max="0.5" />
+              </div>
+              <div class="field">
+                <label for="in-esr-co">Co ESR <span class="unit">Ω</span></label>
+                <input id="in-esr-co" type="number" step="0.005" min="0.001" max="0.5" />
+              </div>
+            </div>
+          </div>
+        </details>
+      </aside>
+
+      <!-- RIGHT COLUMN: Live Analysis & Visualization -->
+      <section class="main-col" aria-label="模擬分析與設計輸出">
+        <!-- Operating Point Interactive Sliders -->
+        <div class="op-bar">
+          <div class="op-slider-group">
+            <label for="range-op-vin">檢視輸入電壓 Vin</label>
+            <input id="range-op-vin" type="range" min="370" max="420" step="1" />
+            <span id="val-op-vin" class="op-val">390 V</span>
+          </div>
+          <div class="op-slider-group">
+            <label for="range-op-load">檢視負載比例</label>
+            <input id="range-op-load" type="range" min="10" max="100" step="5" value="100" />
+            <span id="val-op-load" class="op-val">100%</span>
+          </div>
+          <div id="op-active-badge" class="mono" style="font-size:12px; font-weight:700; color:#334155;"></div>
+        </div>
+
+        <!-- 4-Card KPI Summary Strip -->
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">預估轉換效率 η / 總損耗</span>
+            <span id="kpi-eff" class="kpi-value">--%</span>
+            <span id="kpi-loss" class="kpi-sub">Ploss = -- W</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">高側 S1 ZVS 狀態 (td21)</span>
+            <div id="kpi-s1-badge" style="margin:2px 0;"></div>
+            <span id="kpi-s1-sub" class="kpi-sub">Vds1_on = -- V</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">低側 S2 ZVS 狀態 (td12)</span>
+            <div id="kpi-s2-badge" style="margin:2px 0;"></div>
+            <span id="kpi-s2-sub" class="kpi-sub">Vds2_on = -- V</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">工作頻率 fs / 責任週期 D</span>
+            <span id="kpi-fs" class="kpi-value">-- kHz</span>
+            <span id="kpi-duty" class="kpi-sub">D = --% · fr = -- kHz</span>
+          </div>
+        </div>
+
+        <!-- Multi-Tab Analysis Panel -->
+        <div class="tab-shell">
+          <nav class="tab-nav" role="tablist" aria-label="工程分析視圖">
+            <button type="button" class="tab-btn active" role="tab" data-tab="tab-zvs">ZVS 邊界與 Dead Time 優化</button>
+            <button type="button" class="tab-btn" role="tab" data-tab="tab-waveforms">穩態關鍵波形</button>
+            <button type="button" class="tab-btn" role="tab" data-tab="tab-losses">損耗拆解與效率曲線</button>
+            <button type="button" class="tab-btn" role="tab" data-tab="tab-bom">零件規格書與應力表</button>
+          </nav>
+
+          <!-- TAB 1: ZVS Boundary & Dead-Time Optimizer -->
+          <div id="tab-zvs" class="tab-panel active" role="tabpanel">
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>Dead Time 掃描優化曲線（td21 vs. S1 殘留電壓與轉態損耗）</h2>
+                <span class="block-desc">綠色區域為完整 ZVS 安全窗 [td_min, td_max]；過短會硬開關，過長會增加體二極體／第三象限損耗甚至反彈失鎖</span>
+              </div>
+              <div class="chart-box">
+                <canvas id="canvas-dt-sweep"></canvas>
+              </div>
+            </div>
+
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>死區時間轉態放大波形（計入 Cds1 + Cds2 + 雜散 + Cd/N²）</h2>
+                <span class="block-desc">藍色：Vsw(t) 切換節點電壓 ｜ 藍綠：iLr(t) 一次側電流 ｜ 紅色虛線：實際開關導通時間點</span>
+              </div>
+              <div class="chart-box">
+                <canvas id="canvas-dt-zoom"></canvas>
+              </div>
+            </div>
+
+            <div class="detail-grid-2">
+              <!-- Capacitance & Energy Budget -->
+              <div class="panel-block">
+                <div class="block-head">
+                  <h2>等效電容拆解與 S1 ZVS 能量預算</h2>
+                </div>
+                <div id="cap-bar-container" class="cap-bar-track"></div>
+                <div id="cap-legend-container" class="cap-legend"></div>
+                <div class="table-wrap">
+                  <table class="eng-table" id="table-zvs-budget"></table>
+                </div>
+              </div>
+
+              <!-- Engineering Diagnostics -->
+              <div class="panel-block">
+                <div class="block-head">
+                  <h2>即時工程診斷與優化建議</h2>
+                </div>
+                <div id="zvs-advice-list" class="advice-list"></div>
+              </div>
+            </div>
+
+            <!-- Line x Load ZVS Boundary Matrix -->
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>全輸入電壓 × 全負載 ZVS 邊界矩陣（目前輸出電壓）</h2>
+                <span class="block-desc">檢視 S1 / S2 在 Vin_min ~ Vin_max 與 10% ~ 100% 負載之 ZVS 涵蓋範圍</span>
+              </div>
+              <div class="table-wrap">
+                <table id="table-zvs-matrix" class="zvs-matrix"></table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Steady-State Waveforms -->
+          <div id="tab-waveforms" class="tab-panel" role="tabpanel">
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>穩態單週期同步波形（移動滑鼠可讀取各時間點精確數值）</h2>
+                <span class="block-desc">琥珀色區帶為 Dead Time；CH3 確認二次側電流是否於 S2 關斷前歸零達成 ZCS</span>
+              </div>
+              <div class="chart-box">
+                <canvas id="canvas-waveforms" style="cursor:crosshair;"></canvas>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="eng-table" id="table-waveform-metrics"></table>
+            </div>
+          </div>
+
+          <!-- TAB 3: Losses & Efficiency -->
+          <div id="tab-losses" class="tab-panel" role="tabpanel">
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>各項功率損耗拆解（Switching / Conduction / Dead-Time / Magnetics）</h2>
+                <span id="loss-total-caption" class="mono" style="font-size:12px; font-weight:700;"></span>
+              </div>
+              <div class="chart-box">
+                <canvas id="canvas-loss-bars"></canvas>
+              </div>
+            </div>
+
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>全負載效率曲線（10% – 100% 負載，比較 Vin_min / Vin_nom / Vin_max）</h2>
+              </div>
+              <div class="chart-box">
+                <canvas id="canvas-eff-curves"></canvas>
+              </div>
+            </div>
+
+            <div id="pdo-summary-block" class="panel-block">
+              <div class="block-head">
+                <h2>多組輸出（USB-PD / PPS）全工況評估總表</h2>
+                <span class="block-desc">點擊任一 PDO 列即可切換至該組電壓／電流詳細檢視波形與 Dead Time</span>
+              </div>
+              <div class="table-wrap">
+                <table class="eng-table" id="table-pdo-summary"></table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Component BOM & Stress Table -->
+          <div id="tab-bom" class="tab-panel" role="tabpanel">
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>自動合成零件設計參數與電氣應力表</h2>
+                <button type="button" id="btn-export-csv" class="btn btn-sm">匯出規格書 CSV</button>
+              </div>
+              <div class="table-wrap">
+                <table class="eng-table" id="table-bom-stress"></table>
+              </div>
+            </div>
+
+            <div class="panel-block">
+              <div class="block-head">
+                <h2>變壓器磁芯與繞線核算（Steinmetz 鐵損 &amp; Bmax 飽和驗證）</h2>
+              </div>
+              <div class="table-wrap">
+                <table class="eng-table" id="table-magnetics"></table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="page-footer">
+      <span>AHB Flyback 線上工程設計工具 · 純瀏覽器端即時數值求解（所有設計參數僅存於您的裝置，不傳送至任何外部伺服器）</span>
+      <span class="mono">Piecewise-Analytical Periodic Solver · Exact RK2 Dead-Time ZVS Model</span>
+    </footer>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

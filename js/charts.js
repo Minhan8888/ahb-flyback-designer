@@ -1,0 +1,771 @@
+/**
+ * High-DPI Engineering Canvas Charts for AHB Flyback Designer
+ *  - Dead-Time Optimization Curve (td21 vs. Vds1_on & S1 Transition Loss)
+ *  - Dead-Time Transition Zoom Waveforms (S2->S1 and S1->S2)
+ *  - Steady-State Multi-Channel Oscilloscope Waveforms (with interactive cursor)
+ *  - Loss Breakdown Horizontal Ranked Bar Chart
+ *  - Multi-Line Efficiency vs. Load Curve (Vin_min, Vin_nom, Vin_max)
+ */
+
+const FONT_MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace";
+const FONT_SANS = "'Inter', 'Noto Sans TC', system-ui, sans-serif";
+
+function setupHiDPI(canvas, heightPx) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const width = Math.max(280, Math.floor(rect.width));
+  const height = heightPx;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  canvas.width = Math.floor(width * dpr);
+  canvas.height = Math.floor(height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, width, height };
+}
+
+function drawGridLine(ctx, x1, y1, x2, y2, color = '#E2E8F0', dash = []) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash(dash);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * 1. Dead-Time Optimization Chart (td21 sweep)
+ * Left Y-axis: S1 Turn-on Residual Voltage Vds1_on [V]
+ * Right Y-axis: S1 Transition Loss (Turn-on Sw + Dead-Time Body Diode/3Q) [W]
+ */
+export function drawDeadTimeSweepChart(canvas, sweep, currentTd21Ns, vin) {
+  const { ctx, width, height } = setupHiDPI(canvas, 280);
+  const pad = { top: 34, right: 62, bottom: 42, left: 56 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  const items = sweep.items;
+  if (!items || items.length < 2) return;
+
+  const xMin = items[0].tdNs;
+  const xMax = items[items.length - 1].tdNs;
+  const xScale = (td) => pad.left + ((td - xMin) / Math.max(1, xMax - xMin)) * plotW;
+
+  const maxV = Math.max(vin * 1.05, 50);
+  const maxP = Math.max(0.25, ...items.map(d => d.pTotalS1Transition)) * 1.18;
+  const yV = (v) => pad.top + plotH - (v / maxV) * plotH;
+  const yP = (p) => pad.top + plotH - (p / maxP) * plotH;
+
+  // Shaded ZVS Safe Window [tdMin, tdMax]
+  if (sweep.tdMin_ns !== null) {
+    const zStart = Math.max(xMin, sweep.tdMin_ns);
+    const zEnd = sweep.tdMax_ns !== null ? Math.min(xMax, sweep.tdMax_ns) : xMax;
+    if (zEnd > zStart) {
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.10)';
+      ctx.fillRect(xScale(zStart), pad.top, xScale(zEnd) - xScale(zStart), plotH);
+      // Shaded red before tdMin (incomplete ZVS)
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.05)';
+      ctx.fillRect(pad.left, pad.top, xScale(zStart) - pad.left, plotH);
+      // Shaded amber after tdMax (ZVS overshoot/re-ringing)
+      if (sweep.tdMax_ns !== null && sweep.tdMax_ns < xMax) {
+        ctx.fillStyle = 'rgba(217, 119, 6, 0.08)';
+        ctx.fillRect(xScale(zEnd), pad.top, pad.left + plotW - xScale(zEnd), plotH);
+      }
+
+      // Label inside green window
+      const midX = 0.5 * (xScale(zStart) + xScale(zEnd));
+      if (xScale(zEnd) - xScale(zStart) > 74) {
+        ctx.fillStyle = '#047857';
+        ctx.font = `600 11px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Full ZVS 安全窗', midX, pad.top + 16);
+      }
+    }
+  } else {
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.06)';
+    ctx.fillRect(pad.left, pad.top, plotW, plotH);
+    ctx.fillStyle = '#B91C1C';
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('目前工況負向電流不足，無法達成完整 ZVS（建議降 Lm 或調頻）', pad.left + plotW / 2, pad.top + 16);
+  }
+
+  // Horizontal grid lines & Left/Right Y ticks
+  const yTicks = 5;
+  ctx.font = `500 10.5px ${FONT_MONO}`;
+  for (let i = 0; i <= yTicks; i++) {
+    const frac = i / yTicks;
+    const y = pad.top + plotH - frac * plotH;
+    drawGridLine(ctx, pad.left, y, pad.left + plotW, y, '#E2E8F0', i === 0 ? [] : [3, 3]);
+
+    // Left axis (V)
+    ctx.fillStyle = '#1D4ED8';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${(frac * maxV).toFixed(0)}`, pad.left - 8, y + 3.5);
+
+    // Right axis (W)
+    ctx.fillStyle = '#DC2626';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${(frac * maxP).toFixed(2)}`, pad.left + plotW + 8, y + 3.5);
+  }
+
+  // Vertical X ticks
+  const xTickCount = 6;
+  ctx.fillStyle = '#475569';
+  ctx.textAlign = 'center';
+  for (let i = 0; i <= xTickCount; i++) {
+    const tdVal = xMin + (i / xTickCount) * (xMax - xMin);
+    const x = xScale(tdVal);
+    drawGridLine(ctx, x, pad.top, x, pad.top + plotH, '#F1F5F9');
+    ctx.fillText(`${Math.round(tdVal)}`, x, pad.top + plotH + 17);
+  }
+
+  // Axis Titles
+  ctx.font = `600 11px ${FONT_SANS}`;
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.fillText('Dead Time td(S2→S1) [ns]', pad.left + plotW / 2, height - 6);
+
+  ctx.save();
+  ctx.translate(14, pad.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#1D4ED8';
+  ctx.fillText('殘留導通電壓 Vds1_on [V]', 0, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(width - 12, pad.top + plotH / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.fillStyle = '#DC2626';
+  ctx.fillText('S1 轉態損耗 (Sw + DT) [W]', 0, 0);
+  ctx.restore();
+
+  // Plot curve 1: Vds1_on [V]
+  ctx.strokeStyle = '#1D4ED8';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  items.forEach((d, idx) => {
+    const x = xScale(d.tdNs);
+    const y = yV(d.vDs1On);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Plot curve 2: Total S1 Transition Loss (Sw On + Dead-Time Body Diode) [W]
+  ctx.strokeStyle = '#DC2626';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  items.forEach((d, idx) => {
+    const x = xScale(d.tdNs);
+    const y = yP(d.pTotalS1Transition);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Plot curve 3 (dashed): Dead-time body diode / 3Q loss alone
+  ctx.save();
+  ctx.strokeStyle = '#D97706';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  items.forEach((d, idx) => {
+    const x = xScale(d.tdNs);
+    const y = yP(d.pDt1);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.restore();
+
+  // Recommended td21 vertical marker
+  if (sweep.tdRec_ns !== null && sweep.tdRec_ns >= xMin && sweep.tdRec_ns <= xMax) {
+    const rx = xScale(sweep.tdRec_ns);
+    drawGridLine(ctx, rx, pad.top, rx, pad.top + plotH, '#059669', [4, 4]);
+    ctx.fillStyle = '#059669';
+    ctx.font = `600 10px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`建議 ${Math.round(sweep.tdRec_ns)}ns`, Math.min(rx + 4, pad.left + plotW - 72), pad.top + plotH - 8);
+  }
+
+  // Current user td21 marker
+  const cx = xScale(Math.max(xMin, Math.min(xMax, currentTd21Ns)));
+  drawGridLine(ctx, cx, pad.top, cx, pad.top + plotH, '#0F172A', []);
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.arc(cx, pad.top + 4, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = `700 10.5px ${FONT_MONO}`;
+  ctx.textAlign = cx > pad.left + plotW - 85 ? 'right' : 'left';
+  ctx.fillText(`目前 ${Math.round(currentTd21Ns)}ns`, cx + (cx > pad.left + plotW - 85 ? -6 : 6), pad.top - 8);
+
+  // Legend top-left
+  ctx.font = `600 10.5px ${FONT_SANS}`;
+  const legendItems = [
+    { color: '#1D4ED8', label: 'Vds1_on (V)' },
+    { color: '#DC2626', label: 'S1 總轉態損耗 (W)' },
+    { color: '#D97706', label: 'Dead-Time 導通損耗 (W)', dashed: true }
+  ];
+  let lx = pad.left;
+  legendItems.forEach(item => {
+    ctx.save();
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = 2;
+    if (item.dashed) ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(lx, 14);
+    ctx.lineTo(lx + 16, 14);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'left';
+    ctx.fillText(item.label, lx + 20, 17.5);
+    lx += ctx.measureText(item.label).width + 36;
+  });
+
+  // Border frame
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+}
+
+/**
+ * 2. Dead-Time Transition Zoom Chart (Dual-panel: td21 on left, td12 on right)
+ */
+export function drawDeadTimeZoomChart(canvas, result, params) {
+  const { ctx, width, height } = setupHiDPI(canvas, 220);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  const vin = result.opPoint.vin;
+  const gap = 28;
+  const panelW = (width - gap) / 2;
+
+  const drawSubPanel = (xOff, title, sim, tdNs, isRising) => {
+    const pad = { top: 30, right: 44, bottom: 32, left: 44 };
+    const pw = panelW - pad.left - pad.right;
+    const ph = height - pad.top - pad.bottom;
+    const x0 = xOff + pad.left;
+    const y0 = pad.top;
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `600 11.5px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(title, x0, 18);
+
+    const trace = sim.trace || [];
+    if (trace.length < 2) return;
+
+    const tMax = Math.max(tdNs * 1.35, trace[trace.length - 1].t * 1e9, 40);
+    const xScale = (tNs) => x0 + (tNs / tMax) * pw;
+    const yV = (v) => y0 + ph - (Math.max(0, Math.min(vin * 1.08, v)) / (vin * 1.08)) * ph;
+
+    const iMaxAbs = Math.max(0.5, ...trace.map(p => Math.abs(p.iLr))) * 1.25;
+    const yI = (iVal) => y0 + ph / 2 - (iVal / iMaxAbs) * (ph * 0.44);
+
+    // Zero current reference
+    drawGridLine(ctx, x0, y0 + ph / 2, x0 + pw, y0 + ph / 2, '#E2E8F0', [3, 3]);
+    // Vin ceiling
+    drawGridLine(ctx, x0, yV(vin), x0 + pw, yV(vin), '#DBEAFE', [3, 3]);
+
+    // Shaded active dead-time region [0, tdNs]
+    ctx.fillStyle = 'rgba(29, 78, 216, 0.05)';
+    ctx.fillRect(x0, y0, xScale(Math.min(tdNs, tMax)) - x0, ph);
+
+    // Vsw trace
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    trace.forEach((pt, idx) => {
+      const x = xScale(pt.t * 1e9);
+      const y = yV(pt.vSw);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // iLr trace
+    ctx.strokeStyle = '#0D9488';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    trace.forEach((pt, idx) => {
+      const x = xScale(pt.t * 1e9);
+      const y = yI(pt.iLr);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Vertical marker at actual switch turn-on (t = td)
+    const tx = xScale(Math.min(tdNs, tMax));
+    drawGridLine(ctx, tx, y0, tx, y0 + ph, '#DC2626', [4, 3]);
+    const tagTxt = isRising ? `S1 ON (${tdNs}ns)` : `S2 ON (${tdNs}ns)`;
+    ctx.font = `600 9.5px ${FONT_MONO}`;
+    const tagW = ctx.measureText(tagTxt).width + 8;
+    const tagX = Math.min(x0 + pw - tagW - 2, Math.max(x0 + 2, tx - tagW / 2));
+    const tagY = y0 + ph - 20;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillRect(tagX, tagY, tagW, 15);
+    ctx.fillStyle = '#DC2626';
+    ctx.textAlign = 'center';
+    ctx.fillText(tagTxt, tagX + tagW / 2, tagY + 11);
+
+    // Y ticks
+    ctx.font = `500 9.5px ${FONT_MONO}`;
+    ctx.fillStyle = '#1D4ED8';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(vin)}V`, x0 - 5, yV(vin) + 3);
+    ctx.fillText('0V', x0 - 5, y0 + ph + 3);
+
+    ctx.fillStyle = '#0D9488';
+    ctx.textAlign = 'left';
+    ctx.fillText(`+${iMaxAbs.toFixed(1)}A`, x0 + pw + 4, y0 + 10);
+    ctx.fillText('0A', x0 + pw + 4, y0 + ph / 2 + 3);
+    ctx.fillText(`-${iMaxAbs.toFixed(1)}A`, x0 + pw + 4, y0 + ph - 2);
+
+    // X ticks
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'center';
+    for (let j = 0; j <= 4; j++) {
+      const tTick = (j / 4) * tMax;
+      ctx.fillText(`${Math.round(tTick)}ns`, xScale(tTick), y0 + ph + 15);
+    }
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0, y0, pw, ph);
+  };
+
+  drawSubPanel(0, 'S2 → S1 死區轉態 (td21：Vsw 上升達成 S1 ZVS)', result.zvs.s1, params.td21_ns, true);
+  drawSubPanel(panelW + gap, 'S1 → S2 死區轉態 (td12：Vsw 下降達成 S2 ZVS)', result.zvs.s2, params.td12_ns, false);
+}
+
+/**
+ * 3. Synchronized 3-Channel Steady-State Oscilloscope Waveforms (Interactive Cursor)
+ */
+export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
+  const { ctx, width, height } = setupHiDPI(canvas, 450);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  const wf = result.waveforms;
+  if (!wf || !wf.t || wf.t.length < 2) return;
+
+  const Ts_us = result.timing.Ts_us;
+  const padL = 62;
+  const padR = 62;
+  const plotW = width - padL - padR;
+
+  const panels = [
+    { top: 28, h: 112, title: 'CH1: 切換節點電壓 Vsw (Vds2) 與開關驅動區間', unitL: 'V' },
+    { top: 168, h: 116, title: 'CH2: 一次側諧振電流 iLr 與激磁電流 iLm', unitL: 'A' },
+    { top: 312, h: 112, title: 'CH3: 二次側整流電流 iSec (左) 與諧振電容電壓 VCr (右)', unitL: 'A', unitR: 'V' }
+  ];
+
+  const xScale = (tSec) => padL + ((tSec * 1e6) / Ts_us) * plotW;
+
+  // Dead-time & S1/S2 intervals for background shading
+  const t1 = result.timing.ton1_us;
+  const t2 = t1 + result.timing.td12_ns / 1e3;
+  const t3 = t2 + result.timing.ton2_us;
+
+  const shadeIntervals = (top, h) => {
+    // S1 ON light blue tint
+    ctx.fillStyle = 'rgba(29, 78, 216, 0.035)';
+    ctx.fillRect(padL, top, (t1 / Ts_us) * plotW, h);
+    // Dead-time bands amber tint
+    ctx.fillStyle = 'rgba(217, 119, 6, 0.16)';
+    ctx.fillRect(padL + (t1 / Ts_us) * plotW, top, Math.max(2, ((t2 - t1) / Ts_us) * plotW), h);
+    ctx.fillRect(padL + (t3 / Ts_us) * plotW, top, Math.max(2, ((Ts_us - t3) / Ts_us) * plotW), h);
+  };
+
+  // --- Panel 1: Vsw ---
+  {
+    const p = panels[0];
+    shadeIntervals(p.top, p.h);
+    const vMax = result.opPoint.vin * 1.12;
+    const yV = (v) => p.top + p.h - (v / vMax) * p.h;
+
+    for (let j = 0; j <= 4; j++) {
+      const y = p.top + (j / 4) * p.h;
+      drawGridLine(ctx, padL, y, padL + plotW, y, '#E2E8F0', [3, 3]);
+    }
+
+    // Vsw
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    wf.t.forEach((t, i) => {
+      const x = xScale(t);
+      const y = yV(wf.vSw[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Labels for S1 ON / S2 ON cleanly centered vertically away from Vin/0V traces
+    ctx.font = `600 10px ${FONT_SANS}`;
+    const s1Lbl = `S1 ON (${t1.toFixed(2)}µs)`;
+    const s2Lbl = `S2 ON (${result.timing.ton2_us.toFixed(2)}µs)`;
+    const s1Cx = padL + (0.5 * t1 / Ts_us) * plotW;
+    const s2Cx = padL + ((t2 + 0.5 * result.timing.ton2_us) / Ts_us) * plotW;
+    const midY = p.top + p.h * 0.54;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    const w1Lbl = ctx.measureText(s1Lbl).width + 8;
+    const w2Lbl = ctx.measureText(s2Lbl).width + 8;
+    ctx.fillRect(s1Cx - w1Lbl / 2, midY - 11, w1Lbl, 15);
+    ctx.fillRect(s2Cx - w2Lbl / 2, midY - 11, w2Lbl, 15);
+    ctx.fillStyle = '#1D4ED8';
+    ctx.fillText(s1Lbl, s1Cx, midY);
+    ctx.fillStyle = '#0F766E';
+    ctx.fillText(s2Lbl, s2Cx, midY);
+
+    // Axis text
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(p.title, padL, p.top - 8);
+
+    ctx.font = `500 10px ${FONT_MONO}`;
+    ctx.fillStyle = '#1D4ED8';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(result.opPoint.vin)}V`, padL - 6, yV(result.opPoint.vin) + 3);
+    ctx.fillText('0V', padL - 6, p.top + p.h + 3);
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeRect(padL, p.top, plotW, p.h);
+  }
+
+  // --- Panel 2: iLr and iLm ---
+  {
+    const p = panels[1];
+    shadeIntervals(p.top, p.h);
+    const iPeak = Math.max(Math.abs(result.currents.iPriPk), Math.abs(result.currents.iPriMin), Math.abs(result.currents.iLmMax), Math.abs(result.currents.iLmMin), 0.5) * 1.18;
+    const yI = (val) => p.top + p.h / 2 - (val / iPeak) * (p.h * 0.45);
+
+    drawGridLine(ctx, padL, p.top + p.h / 2, padL + plotW, p.top + p.h / 2, '#94A3B8', [4, 4]);
+    drawGridLine(ctx, padL, p.top + p.h * 0.25, padL + plotW, p.top + p.h * 0.25, '#E2E8F0', [3, 3]);
+    drawGridLine(ctx, padL, p.top + p.h * 0.75, padL + plotW, p.top + p.h * 0.75, '#E2E8F0', [3, 3]);
+
+    // iLm (dashed emerald)
+    ctx.save();
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    wf.t.forEach((t, i) => {
+      const x = xScale(t);
+      const y = yI(wf.iLm[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // iLr (solid blue)
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    wf.t.forEach((t, i) => {
+      const x = xScale(t);
+      const y = yI(wf.iLr[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(p.title, padL, p.top - 8);
+
+    // Mini legend
+    ctx.font = `600 10px ${FONT_SANS}`;
+    ctx.fillStyle = '#1D4ED8';
+    ctx.textAlign = 'right';
+    ctx.fillText('— iLr (一次側總電流)', padL + plotW - 125, p.top - 8);
+    ctx.fillStyle = '#059669';
+    ctx.fillText('--- iLm (激磁電流)', padL + plotW, p.top - 8);
+
+    ctx.font = `500 10px ${FONT_MONO}`;
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'right';
+    ctx.fillText(`+${iPeak.toFixed(1)}A`, padL - 6, p.top + 10);
+    ctx.fillText('0A', padL - 6, p.top + p.h / 2 + 3);
+    ctx.fillText(`-${iPeak.toFixed(1)}A`, padL - 6, p.top + p.h - 2);
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeRect(padL, p.top, plotW, p.h);
+  }
+
+  // --- Panel 3: iSec (left) & vCr (right) ---
+  {
+    const p = panels[2];
+    shadeIntervals(p.top, p.h);
+    const iSecMax = Math.max(result.currents.iSecPk * 1.18, 1.0);
+    const vCrPad = Math.max(12, result.voltages.vCrRipplePP * 0.35);
+    const vCrLo = Math.max(0, result.voltages.vCrMin - vCrPad);
+    const vCrHi = result.voltages.vCrMax + vCrPad;
+
+    const ySec = (val) => p.top + p.h - (val / iSecMax) * p.h;
+    const yVCr = (val) => p.top + p.h - ((val - vCrLo) / Math.max(1, vCrHi - vCrLo)) * p.h;
+
+    for (let j = 1; j <= 3; j++) {
+      const y = p.top + (j / 4) * p.h;
+      drawGridLine(ctx, padL, y, padL + plotW, y, '#E2E8F0', [3, 3]);
+    }
+
+    // iSec filled area + line
+    ctx.fillStyle = 'rgba(13, 148, 136, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(xScale(wf.t[0]), ySec(0));
+    wf.t.forEach((t, i) => ctx.lineTo(xScale(t), ySec(wf.iSec[i])));
+    ctx.lineTo(xScale(wf.t[wf.t.length - 1]), ySec(0));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#0D9488';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    wf.t.forEach((t, i) => {
+      const x = xScale(t);
+      const y = ySec(wf.iSec[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // vCr line
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    wf.t.forEach((t, i) => {
+      const x = xScale(t);
+      const y = yVCr(wf.vCr[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(p.title, padL, p.top - 8);
+
+    ctx.font = `500 10px ${FONT_MONO}`;
+    ctx.fillStyle = '#0D9488';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${iSecMax.toFixed(1)}A`, padL - 6, p.top + 10);
+    ctx.fillText('0A', padL - 6, p.top + p.h + 2);
+
+    ctx.fillStyle = '#D97706';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${vCrHi.toFixed(0)}V`, padL + plotW + 6, p.top + 10);
+    ctx.fillText(`${vCrLo.toFixed(0)}V`, padL + plotW + 6, p.top + p.h + 2);
+
+    // X-axis time ticks
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'center';
+    for (let j = 0; j <= 5; j++) {
+      const tVal = (j / 5) * Ts_us;
+      ctx.fillText(`${tVal.toFixed(2)} µs`, padL + (j / 5) * plotW, p.top + p.h + 18);
+    }
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeRect(padL, p.top, plotW, p.h);
+  }
+
+  // Interactive hover crosshair & live numeric readout bar
+  if (hoverFrac !== null && hoverFrac >= 0 && hoverFrac <= 1) {
+    const cx = padL + hoverFrac * plotW;
+    const targetT = (hoverFrac * Ts_us) * 1e-6;
+    let idx = 0;
+    for (let i = 0; i < wf.t.length; i++) {
+      if (wf.t[i] >= targetT) { idx = i; break; }
+      idx = i;
+    }
+
+    drawGridLine(ctx, cx, panels[0].top, cx, panels[2].top + panels[2].h, '#0F172A', [3, 3]);
+
+    const label = `t=${(wf.t[idx] * 1e6).toFixed(2)}µs | Vsw=${wf.vSw[idx].toFixed(0)}V | iLr=${wf.iLr[idx].toFixed(2)}A | iLm=${wf.iLm[idx].toFixed(2)}A | iSec=${wf.iSec[idx].toFixed(2)}A | VCr=${wf.vCr[idx].toFixed(1)}V`;
+    ctx.font = `600 10.5px ${FONT_MONO}`;
+    const tw = ctx.measureText(label).width + 16;
+    const bx = Math.max(padL, Math.min(padL + plotW - tw, cx - tw / 2));
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.roundRect(bx, 2, tw, 20, 4);
+    ctx.fill();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, bx + 8, 15.5);
+  }
+}
+
+/**
+ * 4. Horizontal Loss Breakdown Chart
+ */
+export function drawLossBreakdownChart(canvas, losses) {
+  const categories = [
+    { label: 'S1/S2 開關損耗 (Sw On+Off)', value: losses.pSwTotal, color: '#DC2626' },
+    { label: 'S1/S2 導通損耗 (Rds(on))', value: losses.pCondTotal, color: '#1D4ED8' },
+    { label: 'Dead-Time 體二極體／第三象限', value: losses.pDtTotal, color: '#D97706' },
+    { label: '一次側驅動損耗 (Gate)', value: losses.pGatePri, color: '#6366F1' },
+    { label: '二次側整流器 (D / SR)', value: losses.pRectTotal, color: '#0D9488' },
+    { label: '變壓器銅損 (Cu AC)', value: losses.pXfrmCu, color: '#0284C7' },
+    { label: '變壓器鐵損 (Core Steinmetz)', value: losses.pXfrmCore, color: '#475569' },
+    { label: '電容 ESR (Cr + Co)', value: losses.pCapTotal, color: '#64748B' }
+  ];
+
+  const rowH = 30;
+  const pad = { top: 16, right: 112, bottom: 16, left: 196 };
+  const totalH = pad.top + pad.bottom + categories.length * rowH;
+  const { ctx, width, height } = setupHiDPI(canvas, totalH);
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  const barAreaW = Math.max(60, width - pad.left - pad.right);
+  const maxVal = Math.max(0.05, ...categories.map(c => c.value));
+  const totalLoss = Math.max(1e-6, losses.pLossTotal);
+
+  categories.forEach((cat, idx) => {
+    const y = pad.top + idx * rowH;
+    const barH = 16;
+    const barY = y + (rowH - barH) / 2;
+    const bw = Math.max(2, (cat.value / maxVal) * barAreaW);
+    const pct = (cat.value / totalLoss) * 100;
+
+    // Label
+    ctx.fillStyle = '#334155';
+    ctx.font = `500 11.5px ${FONT_SANS}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(cat.label, pad.left - 12, barY + 12);
+
+    // Track
+    ctx.fillStyle = '#F1F5F9';
+    ctx.beginPath();
+    ctx.roundRect(pad.left, barY, barAreaW, barH, 4);
+    ctx.fill();
+
+    // Fill
+    ctx.fillStyle = cat.color;
+    ctx.beginPath();
+    ctx.roundRect(pad.left, barY, bw, barH, 4);
+    ctx.fill();
+
+    // Value + %
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `600 11px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${cat.value.toFixed(2)} W (${pct.toFixed(1)}%)`, pad.left + barAreaW + 10, barY + 12);
+  });
+}
+
+/**
+ * 5. Multi-Line Efficiency vs Load Curve (10% - 100%)
+ */
+export function drawEfficiencyCurves(canvas, curves) {
+  const { ctx, width, height } = setupHiDPI(canvas, 260);
+  const pad = { top: 34, right: 24, bottom: 40, left: 54 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  if (!curves || curves.length === 0) return;
+
+  const allEffs = curves.flatMap(c => c.points.map(p => p.efficiency));
+  const minEff = Math.max(50, Math.floor((Math.min(...allEffs) - 2) / 2) * 2);
+  const maxEff = Math.min(100, Math.ceil((Math.max(...allEffs) + 1) / 2) * 2);
+
+  const xScale = (pct) => pad.left + ((pct - 10) / 90) * plotW;
+  const yScale = (eff) => pad.top + plotH - ((eff - minEff) / Math.max(2, maxEff - minEff)) * plotH;
+
+  // Grid
+  const ySteps = 5;
+  ctx.font = `500 10.5px ${FONT_MONO}`;
+  for (let i = 0; i <= ySteps; i++) {
+    const val = minEff + (i / ySteps) * (maxEff - minEff);
+    const y = yScale(val);
+    drawGridLine(ctx, pad.left, y, pad.left + plotW, y, '#E2E8F0', i === 0 ? [] : [3, 3]);
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${val.toFixed(1)}%`, pad.left - 8, y + 3.5);
+  }
+
+  for (let pct = 10; pct <= 100; pct += 10) {
+    const x = xScale(pct);
+    drawGridLine(ctx, x, pad.top, x, pad.top + plotH, '#F1F5F9');
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${pct}%`, x, pad.top + plotH + 17);
+  }
+
+  ctx.font = `600 11px ${FONT_SANS}`;
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.fillText('負載比例 Load [%]', pad.left + plotW / 2, height - 6);
+
+  const palette = {
+    min: '#0D9488',
+    nom: '#1D4ED8',
+    max: '#D97706'
+  };
+
+  // Draw lines
+  curves.forEach(curve => {
+    const col = palette[curve.key] || '#1D4ED8';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = curve.key === 'nom' ? 2.5 : 1.8;
+    ctx.beginPath();
+    curve.points.forEach((pt, idx) => {
+      const x = xScale(pt.pct);
+      const y = yScale(pt.efficiency);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Points
+    curve.points.forEach(pt => {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(xScale(pt.pct), yScale(pt.efficiency), 3.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  });
+
+  // Legend
+  let lx = pad.left;
+  ctx.font = `600 10.5px ${FONT_SANS}`;
+  curves.forEach(curve => {
+    const col = palette[curve.key] || '#1D4ED8';
+    ctx.fillStyle = col;
+    ctx.fillRect(lx, 11, 14, 3);
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'left';
+    ctx.fillText(curve.label, lx + 19, 16);
+    lx += ctx.measureText(curve.label).width + 36;
+  });
+
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+}
