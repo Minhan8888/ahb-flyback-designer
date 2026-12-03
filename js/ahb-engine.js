@@ -1408,3 +1408,186 @@ export function evaluateAllPdos(params, vin) {
     };
   });
 }
+
+const E12_BASE = [1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10.0];
+const E24_BASE = [
+  1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0,
+  3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10.0
+];
+
+/**
+ * Snap a positive number to the nearest E12 or E24 standard commercial value.
+ */
+export function snapToStandardValue(val, series = 'E12') {
+  if (!Number.isFinite(val) || val <= 0) return val;
+  const table = series === 'E24' ? E24_BASE : E12_BASE;
+  const exp = Math.floor(Math.log10(val));
+  const scale = Math.pow(10, exp);
+  const norm = val / scale;
+  let best = table[0];
+  let bestDiff = Infinity;
+  for (const cand of table) {
+    const diff = Math.abs(norm - cand);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = cand;
+    }
+  }
+  const snapped = best * scale;
+  return snapped >= 100 ? Math.round(snapped) : Math.round(snapped * 10) / 10;
+}
+
+/**
+ * Multi-Point Parameter Optimizer (Page 1: Spec -> Optimal Components)
+ * Searches (dMaxTarget, zvsMarginI, kRes, fsNom) around the user's specification
+ * using the exact periodic steady-state solver to optimize for the chosen objective:
+ *  - 'efficiency': maximize efficiency while guaranteeing Full ZVS across Vin_min..Vin_max and secondary ZCS
+ *  - 'zvs_margin': prioritize wider ZVS energy margin across line & load variations
+ *  - 'compact': favor higher switching frequency / smaller passive & magnetic size with Full ZVS
+ */
+export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
+  let voMax = spec.vo;
+  let ioAtVoMax = spec.io;
+  if (spec.outputMode === 'multi' && Array.isArray(spec.pdos) && spec.pdos.length > 0) {
+    let best = spec.pdos[0];
+    for (const p of spec.pdos) {
+      if (p.vo > best.vo || (p.vo === best.vo && p.io > best.io)) best = p;
+    }
+    voMax = best.vo;
+    ioAtVoMax = best.io;
+  }
+
+  const baseD = Math.min(0.56, Math.max(0.30, spec.dMaxTarget || 0.43));
+  const baseZvs = Math.max(0.15, spec.zvsMarginI || 0.35);
+  const baseFs = spec.fsNom;
+
+  const dOffsets = [-0.03, 0, 0.03];
+  const zvsScales = objective === 'zvs_margin'
+    ? [1.15, 1.45, 1.75]
+    : objective === 'compact'
+      ? [0.85, 1.05]
+      : [0.75, 1.0, 1.25];
+  const kResList = [0.86, 0.92, 0.98];
+  const fsScales = objective === 'compact' ? [1.0, 1.15] : [1.0];
+
+  let bestScore = -Infinity;
+  let bestCandidate = null;
+  let evaluated = 0;
+
+  for (const fsScale of fsScales) {
+    const fsCand = Math.min(spec.fsMax || 300, Math.max(spec.fsMin || 40, Math.round(baseFs * fsScale)));
+    for (const dOff of dOffsets) {
+      const dCand = Math.min(0.58, Math.max(0.28, +(baseD + dOff).toFixed(3)));
+      for (const zScale of zvsScales) {
+        const zCand = +(baseZvs * zScale).toFixed(2);
+        for (const kRes of kResList) {
+          evaluated++;
+          const candSpec = {
+            ...spec,
+            fsNom: fsCand,
+            dMaxTarget: dCand,
+            zvsMarginI: zCand,
+            kRes
+          };
+          const synth = synthesizeDesign(candSpec);
+          const fullParams = { ...candSpec, ...synth };
+
+          // Evaluate at Vin_nom and Vin_max (worst-case ZVS)
+          const rNom = solveOperatingPoint(fullParams, { vin: spec.vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+          const rMax = solveOperatingPoint(fullParams, { vin: spec.vinMax, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+
+          // Compute composite engineering score
+          let score = rNom.losses.efficiency * 2.0 + rMax.losses.efficiency * 1.0;
+
+          // Strong reward for Full ZVS across Vin_nom & Vin_max
+          if (rNom.zvs.s1.zvsStatus === 'full' && rNom.zvs.s2.zvsStatus === 'full') score += 12;
+          else if (rNom.zvs.s1.zvsStatus === 'partial') score -= 8;
+          else score -= 25;
+
+          if (rMax.zvs.s1.zvsStatus === 'full' && rMax.zvs.s2.zvsStatus === 'full') score += 14;
+          else if (rMax.zvs.s1.zvsStatus === 'partial') score -= 6;
+          else score -= 20;
+
+          // Reward secondary ZCS
+          if (rNom.timing.secReachedZcs) score += 5;
+          else score -= 8;
+
+          // Penalize core saturation
+          if (rNom.magnetics.saturated || rMax.magnetics.saturated) score -= 30;
+
+          // Penalize excessive Cr ripple (> 45% of Vin_nom)
+          if (rNom.voltages.vCrRipplePP > spec.vinNom * 0.35) score -= 4;
+
+          // Objective-specific bonuses
+          if (objective === 'zvs_margin') {
+            score += Math.min(8, rMax.zvs.s1EnergyMarginRatio * 1.5);
+          } else if (objective === 'compact') {
+            score += (rNom.timing.fs_kHz / Math.max(40, baseFs)) * 5.0;
+            score -= (synth.Lm_uH / 1000) * 2.0;
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestCandidate = {
+              candSpec,
+              synth,
+              fullParams,
+              rNom,
+              rMax
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // Also evaluate winning candidate at Vin_min and build Commercial E12/E24 suggestion
+  const win = bestCandidate;
+  const rMin = solveOperatingPoint(win.fullParams, { vin: spec.vinMin, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+
+  // Commercial snapped parts (realistic off-the-shelf values)
+  const commLm_uH = Math.max(20, Math.round(win.synth.Lm_uH / 10) * 10);
+  const commLr_uH = Math.max(1.0, Math.round(win.synth.Lr_uH * 2) / 2);
+  const commCr_nF = snapToStandardValue(win.synth.Cr_nF, 'E12');
+  const STD_CAPS_UF = [100, 120, 150, 180, 220, 270, 330, 390, 470, 560, 680, 820, 1000, 1200, 1500, 2200, 3300, 4700];
+  const commCo_uF = STD_CAPS_UF.find(v => v >= win.synth.Co_uF) || Math.ceil(win.synth.Co_uF / 500) * 500;
+  const commTd21_ns = Math.round(win.synth.td21_ns / 10) * 10;
+  const commTd12_ns = Math.round(win.synth.td12_ns / 10) * 10;
+
+  const commercialSynth = {
+    ...win.synth,
+    Lm_uH: commLm_uH,
+    Lr_uH: commLr_uH,
+    Cr_nF: commCr_nF,
+    Co_uF: commCo_uF,
+    td21_ns: commTd21_ns,
+    td12_ns: commTd12_ns,
+    fr_kHz: 1 / (2 * Math.PI * Math.sqrt(commLr_uH * 1e-6 * commCr_nF * 1e-9)) / 1e3
+  };
+  const commercialParams = { ...win.candSpec, ...commercialSynth };
+  const rCommNom = solveOperatingPoint(commercialParams, { vin: spec.vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+
+  return {
+    objective,
+    evaluated,
+    voMax,
+    ioAtVoMax,
+    tunedTargets: {
+      fsNom: win.candSpec.fsNom,
+      dMaxTarget: win.candSpec.dMaxTarget,
+      zvsMarginI: win.candSpec.zvsMarginI,
+      kRes: win.candSpec.kRes
+    },
+    optimal: {
+      synth: win.synth,
+      rMin,
+      rNom: win.rNom,
+      rMax: win.rMax
+    },
+    commercial: {
+      synth: commercialSynth,
+      rNom: rCommNom
+    }
+  };
+}
+

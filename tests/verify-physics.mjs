@@ -1,6 +1,7 @@
 import { DESIGN_PRESETS, SWITCH_LIBRARY, RECTIFIER_LIBRARY } from '../js/presets.js';
 import {
   synthesizeDesign,
+  optimizeDesignFromSpec,
   solveOperatingPoint,
   sweepDeadTime21,
   sweepLoadEfficiency,
@@ -92,6 +93,14 @@ for (const [key, preset] of Object.entries(DESIGN_PRESETS)) {
   assert(mat.rows.length === 5 && mat.rows[0].cells.length === 5, `[${key}] 5x5 ZVS matrix generated`);
   const effCurves = sweepLoadEfficiency(params, params.vo, params.io);
   assert(effCurves.length === 3 && effCurves[0].points.length === 10, `[${key}] 3x10 efficiency curves generated`);
+
+  // Check Page 1 Multi-Point Spec Optimizer & Commercial E12 snapping
+  const opt = optimizeDesignFromSpec(spec, 'efficiency');
+  assert(opt.evaluated >= 27, `[${key}] Optimizer evaluated ${opt.evaluated} candidates`);
+  assert(opt.optimal.rNom.losses.efficiency >= 88 && opt.optimal.rMax.zvs.s1.zvsStatus === 'full',
+    `[${key}] Optimizer achieved ${opt.optimal.rNom.losses.efficiency.toFixed(2)}% with Full ZVS @ Vin_max`);
+  assert(opt.commercial.synth.Co_uF >= opt.optimal.synth.Co_uF,
+    `[${key}] Commercial Co (${opt.commercial.synth.Co_uF}uF) >= optimal (${opt.optimal.synth.Co_uF}uF)`);
 }
 
 if (!allPassed) {

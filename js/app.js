@@ -1,5 +1,7 @@
 /**
- * AHB Flyback Engineering Workbench — Main Application Controller
+ * AHB Flyback Engineering Workbench — 2-Page Application Controller
+ *  - Page 1 (#page-design): Spec -> Multi-Point Optimized Component Synthesis (Optimal + Commercial E12)
+ *  - Page 2 (#page-verify): Re-enter Actual Selected Components -> Key Voltages/Currents, 1-Cycle Waveforms, ZVS/Loss
  */
 
 import {
@@ -10,7 +12,7 @@ import {
 } from './presets.js';
 
 import {
-  synthesizeDesign,
+  optimizeDesignFromSpec,
   solveOperatingPoint,
   sweepDeadTime21,
   sweepLoadEfficiency,
@@ -30,55 +32,85 @@ import {
 
 // ---------- Application State ----------
 const state = {
+  activePage: 'page-design', // 'page-design' | 'page-verify'
   presetKey: 'pd65_gan',
-  outputMode: 'multi',
-  controlMode: 'variable_freq',
-  vinMin: 370,
-  vinNom: 390,
-  vinMax: 420,
+
+  // Page 1: Specifications & Optimization Inputs
+  spec: {
+    outputMode: 'multi',
+    controlMode: 'variable_freq',
+    vinMin: 370,
+    vinNom: 390,
+    vinMax: 420,
+    vo: 20,
+    io: 3.25,
+    pdos: [],
+    fsNom: 130,
+    fsMin: 65,
+    fsMax: 240,
+    dMaxTarget: 0.42,
+    lrLmRatio: 0.06,
+    kRes: 0.92,
+    zvsMarginI: 0.35,
+    voRipplePct: 1.0,
+    swTech: 'gan',
+    swPresetId: 'gan_650v_150m',
+    sw1: null,
+    sw2: null,
+    tjSwitch: 85,
+    rectType: 'sr',
+    rectPresetId: 'sr_100v_4m',
+    rect: null,
+    tjRect: 85,
+    coreId: 'eq25',
+    cStray: 15,
+    rAcPri: 0.28,
+    rAcSec: 0.012,
+    esrCr: 0.025,
+    esrCo: 0.018
+  },
+  optObjective: 'efficiency', // 'efficiency' | 'zvs_margin' | 'compact'
+  optResult: null,
+
+  // Page 2: Actual Selected Component Parameters (Independently Editable!)
+  actual: {
+    controlMode: 'variable_freq',
+    fsNom: 130,
+    fsMin: 65,
+    fsMax: 240,
+    kRes: 0.92,
+    zvsMarginI: 0.35,
+    N: 8.0,
+    Np: 24,
+    Ns: 3,
+    Lm_uH: 426,
+    Lr_uH: 25.6,
+    Cr_nF: 30.9,
+    Co_uF: 200,
+    coreId: 'eq25',
+    rAcPri: 0.28,
+    rAcSec: 0.012,
+    esrCr: 0.025,
+    esrCo: 0.018,
+    cStray: 15,
+    td21_ns: 163,
+    td12_ns: 45,
+    swTech: 'gan',
+    swPresetId: 'gan_650v_150m',
+    sw1: null,
+    sw2: null,
+    tjSwitch: 85,
+    rectType: 'sr',
+    rectPresetId: 'sr_100v_4m',
+    rect: null,
+    tjRect: 85
+  },
+
+  // Page 2 Test Operating Point & View State
   opVin: 390,
   opLoadPct: 100,
-  vo: 20,
-  io: 3.25,
-  pdos: [],
-  activePdoIndex: 0,
-  fsNom: 130,
-  fsMin: 65,
-  fsMax: 240,
-  dMaxTarget: 0.42,
-  lrLmRatio: 0.06,
-  kRes: 0.92,
-  zvsMarginI: 0.35,
-  voRipplePct: 1.0,
-  // Passive tank & transformer
-  N: 7.33,
-  Np: 22,
-  Ns: 3,
-  Lm_uH: 355,
-  Lr_uH: 21.3,
-  Cr_nF: 41.2,
-  Co_uF: 200,
-  coreId: 'eq25',
-  rAcPri: 0.28,
-  rAcSec: 0.012,
-  esrCr: 0.025,
-  esrCo: 0.018,
-  cStray: 15,
-  // Dead times
-  td21_ns: 130,
-  td12_ns: 46,
-  // Devices (cloned so user can edit individual fields!)
-  swTech: 'gan',
-  swPresetId: 'gan_650v_150m',
-  sw1: null,
-  sw2: null,
-  tjSwitch: 85,
-  rectType: 'sr',
-  rectPresetId: 'sr_100v_4m',
-  rect: null,
-  tjRect: 85,
-  // UI state
-  activeTab: 'tab-zvs',
+  activePdoIndex: 3,
+  activeTab: 'tab-waveforms',
   lastResult: null,
   lastDtSweep: null,
   lastEffCurves: null,
@@ -99,279 +131,533 @@ function findRectPreset(type, id) {
 }
 
 function getActiveVoIo() {
-  if (state.outputMode === 'multi' && state.pdos.length > 0) {
-    const idx = Math.min(state.activePdoIndex, state.pdos.length - 1);
-    const p = state.pdos[idx];
+  if (state.spec.outputMode === 'multi' && state.spec.pdos.length > 0) {
+    const idx = Math.min(state.activePdoIndex, state.spec.pdos.length - 1);
+    const p = state.spec.pdos[idx];
     return { vo: p.vo, ioMax: p.io, label: p.label || `${p.vo}V / ${p.io}A` };
   }
-  return { vo: state.vo, ioMax: state.io, label: `${state.vo}V / ${state.io}A` };
+  return { vo: state.spec.vo, ioMax: state.spec.io, label: `${state.spec.vo}V / ${state.spec.io}A` };
+}
+
+function getVerifyEngineParams() {
+  return {
+    ...state.actual,
+    outputMode: state.spec.outputMode,
+    vinMin: state.spec.vinMin,
+    vinNom: state.spec.vinNom,
+    vinMax: state.spec.vinMax,
+    vo: state.spec.vo,
+    io: state.spec.io,
+    pdos: state.spec.pdos
+  };
 }
 
 function statusBadgeHtml(status, customLabel = null) {
-  if (status === 'full') {
-    return `<span class="badge badge-ok">● ${customLabel || 'FULL ZVS'}</span>`;
-  }
-  if (status === 'partial') {
-    return `<span class="badge badge-warn">◐ ${customLabel || 'PARTIAL ZVS'}</span>`;
-  }
+  if (status === 'full') return `<span class="badge badge-ok">● ${customLabel || 'FULL ZVS'}</span>`;
+  if (status === 'partial') return `<span class="badge badge-warn">◐ ${customLabel || 'PARTIAL ZVS'}</span>`;
   return `<span class="badge badge-err">▲ ${customLabel || 'HARD SWITCHING'}</span>`;
 }
 
+// ---------- Page Navigation ----------
+function switchPage(pageId, updateHash = true) {
+  state.activePage = pageId === 'page-verify' ? 'page-verify' : 'page-design';
+  $('page-design').classList.toggle('active', state.activePage === 'page-design');
+  $('page-verify').classList.toggle('active', state.activePage === 'page-verify');
+  $('nav-page-design').classList.toggle('active', state.activePage === 'page-design');
+  $('nav-page-verify').classList.toggle('active', state.activePage === 'page-verify');
+
+  if (updateHash) {
+    const hash = state.activePage === 'page-verify' ? '#verify' : '#design';
+    if (window.location.hash !== hash) {
+      history.replaceState(null, '', hash);
+    }
+  }
+
+  if (state.activePage === 'page-verify') {
+    recomputePage2();
+  } else {
+    renderPage1Results();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 // ---------- Populate Static Dropdowns ----------
-function populatePresetSelect() {
-  const sel = $('preset-select');
-  sel.innerHTML = '';
+function populateStaticDropdowns() {
+  const presetSel = $('preset-select');
+  presetSel.innerHTML = '';
   for (const [key, p] of Object.entries(DESIGN_PRESETS)) {
     const opt = document.createElement('option');
     opt.value = key;
     opt.textContent = p.name;
-    sel.appendChild(opt);
+    presetSel.appendChild(opt);
+  }
+
+  for (const coreId of ['p1-select-core', 'select-core']) {
+    const sel = $(coreId);
+    sel.innerHTML = '';
+    for (const c of CORE_LIBRARY) {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = `${c.name} (Ae=${c.ae}mm²)`;
+      sel.appendChild(opt);
+    }
   }
 }
 
-function populateCoreSelect() {
-  const sel = $('select-core');
+function populateDeviceDropdown(selectId, list, activeId) {
+  const sel = $(selectId);
   sel.innerHTML = '';
-  for (const c of CORE_LIBRARY) {
+  for (const item of list) {
     const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = `${c.name} (Ae=${c.ae}mm²)`;
+    opt.value = item.id;
+    opt.textContent = item.name;
     sel.appendChild(opt);
   }
+  sel.value = activeId;
 }
 
-function populateSwitchSelect() {
-  const sel = $('select-sw-preset');
-  const list = SWITCH_LIBRARY[state.swTech] || SWITCH_LIBRARY.gan;
-  sel.innerHTML = '';
-  for (const s of list) {
-    const opt = document.createElement('option');
-    opt.value = s.id;
-    opt.textContent = s.name;
-    sel.appendChild(opt);
-  }
-  sel.value = state.swPresetId;
-}
-
-function populateRectSelect() {
-  const sel = $('select-rect-preset');
-  const list = RECTIFIER_LIBRARY[state.rectType] || RECTIFIER_LIBRARY.diode;
-  sel.innerHTML = '';
-  for (const r of list) {
-    const opt = document.createElement('option');
-    opt.value = r.id;
-    opt.textContent = r.name;
-    sel.appendChild(opt);
-  }
-  sel.value = state.rectPresetId;
-}
-
-// ---------- Load Preset & Auto-Synthesize ----------
+// ---------- Load Preset ----------
 function loadPreset(key) {
   const p = DESIGN_PRESETS[key];
   if (!p) return;
   state.presetKey = key;
-  state.outputMode = p.outputMode;
-  state.controlMode = p.controlMode;
-  state.vinMin = p.vinMin;
-  state.vinNom = p.vinNom;
-  state.vinMax = p.vinMax;
-  state.opVin = p.vinNom;
-  state.opLoadPct = 100;
-  state.vo = p.vo;
-  state.io = p.io;
-  state.pdos = p.pdos.map(x => ({ ...x }));
-  state.activePdoIndex = p.activePdoIndex ?? (p.pdos.length - 1);
-  state.fsNom = p.fsNom;
-  state.fsMin = p.fsMin;
-  state.fsMax = p.fsMax;
-  state.dMaxTarget = p.dMaxTarget;
-  state.lrLmRatio = p.lrLmRatio;
-  state.kRes = p.kRes;
-  state.zvsMarginI = p.zvsMarginI;
-  state.voRipplePct = p.voRipplePct;
-  state.coreId = p.coreId;
-  state.tjSwitch = p.tjSwitch;
-  state.tjRect = p.tjRect;
-  state.cStray = p.cStray;
-  state.rAcPri = p.rAcPri;
-  state.rAcSec = p.rAcSec;
-  state.esrCr = p.esrCr;
-  state.esrCo = p.esrCo;
 
   const swObj = findSwitchPreset(p.switchPresetId);
-  state.swTech = swObj.tech;
-  state.swPresetId = swObj.id;
-  state.sw1 = { ...swObj };
-  state.sw2 = { ...swObj };
-
   const rectObj = findRectPreset(p.rectifierType, p.rectifierPresetId);
-  state.rectType = rectObj.type;
-  state.rectPresetId = rectObj.id;
-  state.rect = { ...rectObj };
 
-  runAutoDesign();
+  state.spec = {
+    outputMode: p.outputMode,
+    controlMode: p.controlMode,
+    vinMin: p.vinMin,
+    vinNom: p.vinNom,
+    vinMax: p.vinMax,
+    vo: p.vo,
+    io: p.io,
+    pdos: p.pdos.map(x => ({ ...x })),
+    fsNom: p.fsNom,
+    fsMin: p.fsMin,
+    fsMax: p.fsMax,
+    dMaxTarget: p.dMaxTarget,
+    lrLmRatio: p.lrLmRatio,
+    kRes: p.kRes,
+    zvsMarginI: p.zvsMarginI,
+    voRipplePct: p.voRipplePct,
+    swTech: swObj.tech,
+    swPresetId: swObj.id,
+    sw1: { ...swObj },
+    sw2: { ...swObj },
+    tjSwitch: p.tjSwitch,
+    rectType: rectObj.type,
+    rectPresetId: rectObj.id,
+    rect: { ...rectObj },
+    tjRect: p.tjRect,
+    coreId: p.coreId,
+    cStray: p.cStray,
+    rAcPri: p.rAcPri,
+    rAcSec: p.rAcSec,
+    esrCr: p.esrCr,
+    esrCo: p.esrCo
+  };
+
+  state.opVin = p.vinNom;
+  state.opLoadPct = 100;
+  state.activePdoIndex = p.activePdoIndex ?? (p.pdos.length - 1);
+
+  syncPage1UiFromState();
+  runPage1Optimization(true); // also seed Page 2 with the newly optimized baseline!
 }
 
-function runAutoDesign() {
-  const synth = synthesizeDesign(state);
-  state.N = synth.N;
-  state.Np = synth.Np;
-  state.Ns = synth.Ns;
-  state.Lm_uH = synth.Lm_uH;
-  state.Lr_uH = synth.Lr_uH;
-  state.Cr_nF = synth.Cr_nF;
-  state.Co_uF = synth.Co_uF;
-  state.td21_ns = synth.td21_ns;
-  state.td12_ns = synth.td12_ns;
+// ---------- Page 1: Run Spec Optimization ----------
+function runPage1Optimization(alsoSeedPage2 = false) {
+  state.optResult = optimizeDesignFromSpec(state.spec, state.optObjective);
+  renderPage1Results();
 
-  syncUiFromState();
-  recomputeAndRender();
+  if (alsoSeedPage2) {
+    applyDesignToPage2('optimal', false);
+  } else {
+    updatePage2OptimalHintsAndBanner();
+  }
 }
 
-// ---------- Sync State -> Sidebar Inputs ----------
-function syncUiFromState() {
+/**
+ * Copy either 'optimal' or 'commercial' synthesized design from Page 1 into Page 2's actual parts.
+ */
+function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
+  if (!state.optResult) return;
+  const chosen = mode === 'commercial' ? state.optResult.commercial.synth : state.optResult.optimal.synth;
+  const tuned = state.optResult.tunedTargets;
+
+  state.actual = {
+    controlMode: state.spec.controlMode,
+    fsNom: tuned.fsNom,
+    fsMin: state.spec.fsMin,
+    fsMax: state.spec.fsMax,
+    kRes: tuned.kRes,
+    zvsMarginI: tuned.zvsMarginI,
+    N: chosen.N,
+    Np: chosen.Np,
+    Ns: chosen.Ns,
+    Lm_uH: chosen.Lm_uH,
+    Lr_uH: chosen.Lr_uH,
+    Cr_nF: chosen.Cr_nF,
+    Co_uF: chosen.Co_uF,
+    coreId: state.spec.coreId,
+    rAcPri: state.spec.rAcPri,
+    rAcSec: state.spec.rAcSec,
+    esrCr: state.spec.esrCr,
+    esrCo: state.spec.esrCo,
+    cStray: state.spec.cStray,
+    td21_ns: chosen.td21_ns,
+    td12_ns: chosen.td12_ns,
+    swTech: state.spec.swTech,
+    swPresetId: state.spec.swPresetId,
+    sw1: { ...state.spec.sw1 },
+    sw2: { ...state.spec.sw2 },
+    tjSwitch: state.spec.tjSwitch,
+    rectType: state.spec.rectType,
+    rectPresetId: state.spec.rectPresetId,
+    rect: { ...state.spec.rect },
+    tjRect: state.spec.tjRect
+  };
+
+  state.opVin = Math.min(state.spec.vinMax, Math.max(state.spec.vinMin, state.spec.vinNom));
+  if (state.spec.outputMode === 'multi' && state.spec.pdos.length > 0) {
+    // Select highest voltage PDO by default
+    let maxIdx = 0;
+    state.spec.pdos.forEach((p, idx) => {
+      if (p.vo >= state.spec.pdos[maxIdx].vo) maxIdx = idx;
+    });
+    state.activePdoIndex = maxIdx;
+  }
+
+  syncPage2UiFromState();
+  recomputePage2();
+
+  if (goToPage2) {
+    switchPage('page-verify');
+  }
+}
+
+// ---------- Page 1 UI Sync & Rendering ----------
+function syncPage1UiFromState() {
+  const s = state.spec;
   $('preset-select').value = state.presetKey;
 
-  // Segmented buttons
-  document.querySelectorAll('[data-output-mode]').forEach(b => {
-    b.classList.toggle('active', b.dataset.outputMode === state.outputMode);
+  document.querySelectorAll('[data-output-mode]').forEach(b => b.classList.toggle('active', b.dataset.outputMode === s.outputMode));
+  document.querySelectorAll('[data-control-mode]').forEach(b => b.classList.toggle('active', b.dataset.controlMode === s.controlMode));
+  document.querySelectorAll('[data-p1-sw-tech]').forEach(b => b.classList.toggle('active', b.dataset.p1SwTech === s.swTech));
+  document.querySelectorAll('[data-p1-rect-type]').forEach(b => b.classList.toggle('active', b.dataset.p1RectType === s.rectType));
+  document.querySelectorAll('[data-opt-obj]').forEach(b => b.classList.toggle('active', b.dataset.optObj === state.optObjective));
+
+  $('p1-single-output-fields').style.display = s.outputMode === 'single' ? 'grid' : 'none';
+  $('p1-multi-output-fields').style.display = s.outputMode === 'multi' ? 'flex' : 'none';
+
+  $('p1-vin-min').value = s.vinMin;
+  $('p1-vin-nom').value = s.vinNom;
+  $('p1-vin-max').value = s.vinMax;
+  $('p1-vo').value = s.vo;
+  $('p1-io').value = s.io;
+  $('p1-fs-nom').value = s.fsNom;
+  $('p1-fs-min').value = s.fsMin;
+  $('p1-fs-max').value = s.fsMax;
+  $('p1-fs-min').disabled = s.controlMode === 'fixed_freq';
+  $('p1-fs-max').disabled = s.controlMode === 'fixed_freq';
+  $('p1-dmax').value = s.dMaxTarget;
+  $('p1-lrlm').value = s.lrLmRatio;
+  $('p1-ripple').value = s.voRipplePct;
+  $('p1-zvs-margin').value = s.zvsMarginI;
+
+  populateDeviceDropdown('p1-select-sw', SWITCH_LIBRARY[s.swTech], s.swPresetId);
+  populateDeviceDropdown('p1-select-rect', RECTIFIER_LIBRARY[s.rectType], s.rectPresetId);
+  $('p1-select-core').value = s.coreId;
+
+  renderPage1PdoEditor();
+}
+
+function renderPage1PdoEditor() {
+  const wrap = $('p1-pdo-editor-list');
+  wrap.innerHTML = '';
+  state.spec.pdos.forEach((pdo, idx) => {
+    const row = document.createElement('div');
+    row.className = 'pdo-row';
+    row.style.gridTemplateColumns = '34px 1fr 1fr 26px';
+    row.innerHTML = `
+      <span class="mono" style="font-size:11px; font-weight:700; color:#64748B; text-align:center;">#${idx + 1}</span>
+      <input type="number" class="pdo-vo" value="${pdo.vo}" step="0.5" min="3.3" max="60" title="輸出電壓 Vo (V)" />
+      <input type="number" class="pdo-io" value="${pdo.io}" step="0.25" min="0.2" max="20" title="額定電流 Io (A)" />
+      <button type="button" class="pdo-del-btn" title="刪除此組 PDO" ${state.spec.pdos.length <= 1 ? 'disabled' : ''}>×</button>
+    `;
+    row.querySelector('.pdo-vo').addEventListener('change', (e) => {
+      const v = Math.max(3.3, Math.min(80, parseFloat(e.target.value) || 5));
+      state.spec.pdos[idx].vo = v;
+      state.spec.pdos[idx].label = `${v}V / ${state.spec.pdos[idx].io}A`;
+      runPage1Optimization(false);
+    });
+    row.querySelector('.pdo-io').addEventListener('change', (e) => {
+      const iVal = Math.max(0.2, Math.min(30, parseFloat(e.target.value) || 1));
+      state.spec.pdos[idx].io = iVal;
+      state.spec.pdos[idx].label = `${state.spec.pdos[idx].vo}V / ${iVal}A`;
+      runPage1Optimization(false);
+    });
+    row.querySelector('.pdo-del-btn').addEventListener('click', () => {
+      if (state.spec.pdos.length <= 1) return;
+      state.spec.pdos.splice(idx, 1);
+      renderPage1PdoEditor();
+      runPage1Optimization(false);
+    });
+    wrap.appendChild(row);
   });
-  document.querySelectorAll('[data-control-mode]').forEach(b => {
-    b.classList.toggle('active', b.dataset.controlMode === state.controlMode);
-  });
-  document.querySelectorAll('[data-sw-tech]').forEach(b => {
-    b.classList.toggle('active', b.dataset.swTech === state.swTech);
-  });
-  document.querySelectorAll('[data-rect-type]').forEach(b => {
-    b.classList.toggle('active', b.dataset.rectType === state.rectType);
-  });
+}
 
-  $('single-output-fields').style.display = state.outputMode === 'single' ? 'grid' : 'none';
-  $('multi-output-fields').style.display = state.outputMode === 'multi' ? 'flex' : 'none';
+function renderPage1Results() {
+  const opt = state.optResult;
+  if (!opt) return;
 
-  $('in-vin-min').value = state.vinMin;
-  $('in-vin-nom').value = state.vinNom;
-  $('in-vin-max').value = state.vinMax;
-  $('in-vo').value = state.vo;
-  $('in-io').value = state.io;
+  const { synth: optS, rMin, rNom, rMax } = opt.optimal;
+  const { synth: commS, rNom: rComm } = opt.commercial;
+  const objNames = { efficiency: '最高效率', zvs_margin: 'ZVS 寬裕度', compact: '體積／高頻' };
 
-  $('in-fs-nom').value = state.fsNom;
-  $('in-fs-min').value = state.fsMin;
-  $('in-fs-max').value = state.fsMax;
-  $('in-fs-min').disabled = state.controlMode === 'fixed_freq';
-  $('in-fs-max').disabled = state.controlMode === 'fixed_freq';
+  $('p1-opt-summary-note').innerHTML = `
+    <strong>已完成 ${opt.evaluated} 組多參數搜尋（目標：${objNames[opt.objective]}）</strong><br/>
+    最佳化基準工況：<span class="mono">${opt.voMax}V / ${opt.ioAtVoMax}A (${(opt.voMax * opt.ioAtVoMax).toFixed(1)}W)</span><br/>
+    收斂目標：<span class="mono">Dmax=${opt.tunedTargets.dMaxTarget.toFixed(2)} · fs=${opt.tunedTargets.fsNom}kHz · ZVS裕度=${opt.tunedTargets.zvsMarginI}A</span>
+  `;
 
-  $('in-dmax').value = state.dMaxTarget;
-  $('in-lrlm').value = state.lrLmRatio;
-  $('in-zvs-margin').value = state.zvsMarginI;
+  // KPI cards
+  $('p1-kpi-eff').textContent = `${rNom.losses.efficiency.toFixed(2)}%`;
+  $('p1-kpi-loss').textContent = `Ploss = ${rNom.losses.pLossTotal.toFixed(2)} W (Vin_max: ${rMax.losses.efficiency.toFixed(2)}%)`;
 
-  // Operating point Vin slider bounds
+  const allFullZvs = [rMin, rNom, rMax].every(r => r.zvs.s1.zvsStatus === 'full' && r.zvs.s2.zvsStatus === 'full');
+  const worstZvs = [rMin, rNom, rMax].some(r => r.zvs.s1.zvsStatus === 'hard') ? 'hard' : (allFullZvs ? 'full' : 'partial');
+  $('p1-kpi-zvs-badge').innerHTML = statusBadgeHtml(worstZvs, allFullZvs ? '全輸入電壓 FULL ZVS' : undefined);
+  $('p1-kpi-zvs-sub').textContent = `Vin_max S1 能量裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`;
+
+  $('p1-kpi-tank').textContent = `${optS.Lm_uH}µH / ${optS.Lr_uH}µH / ${optS.Cr_nF}nF`;
+  $('p1-kpi-fr').textContent = `fr = ${optS.fr_kHz.toFixed(1)} kHz · N = ${optS.N.toFixed(2)} (${optS.Np}:${optS.Ns})`;
+
+  const magOk = !rMin.magnetics.saturated && !rNom.magnetics.saturated && !rMax.magnetics.saturated;
+  $('p1-kpi-mag-badge').innerHTML = magOk && rNom.timing.secReachedZcs
+    ? '<span class="badge badge-ok">● 磁密安全 · 次級 ZCS</span>'
+    : !magOk
+      ? '<span class="badge badge-err">▲ 磁芯接近飽和</span>'
+      : '<span class="badge badge-warn">◐ 次級非 ZCS</span>';
+  $('p1-kpi-mag-sub').textContent = `Bpeak = ${rMax.magnetics.bPeak_T.toFixed(3)} T · 氣隙 lg ≈ ${rNom.magnetics.airGap_mm.toFixed(2)} mm`;
+
+  $('p1-comm-eff-badge').textContent = `商用標準值 (E12) 預估效率：${rComm.losses.efficiency.toFixed(2)}%（差異 ${(rComm.losses.efficiency - rNom.losses.efficiency).toFixed(2)}%）`;
+
+  // Optimal Component Recommendation Table
+  const vCrRated = Math.ceil((rMax.voltages.vCrMax * 1.4) / 50) * 50;
+  const vDRated = Math.ceil((rMax.voltages.vDiodeMax * 1.35) / 10) * 10;
+  const vSwRated = Math.ceil((state.spec.vinMax * 1.35) / 50) * 50;
+  const rows = [
+    ['變壓器匝比 N (Np : Ns)', `${optS.N.toFixed(2)} : 1 (${optS.Np}T : ${optS.Ns}T)`, `${commS.N.toFixed(2)} : 1 (${commS.Np}T : ${commS.Ns}T)`, `Bpeak=${rMax.magnetics.bPeak_T.toFixed(3)}T (<${rNom.magnetics.bSat_T}T)`, `依 Dmax 與 Vin_min 平衡反激電壓`],
+    ['激磁電感 Lm', `${optS.Lm_uH.toFixed(0)} µH`, `${commS.Lm_uH.toFixed(0)} µH`, `Ipk=${rMax.currents.iLmMax.toFixed(2)}A · 氣隙 lg≈${rNom.magnetics.airGap_mm.toFixed(2)}mm`, `保證 Vin_max 下具足夠負向 ZVS 電流`],
+    ['諧振／漏感 Lr', `${optS.Lr_uH.toFixed(1)} µH`, `${commS.Lr_uH.toFixed(1)} µH`, `Irms=${rMin.currents.iPriRms.toFixed(2)}A (約 ${(optS.Lr_uH / optS.Lm_uH * 100).toFixed(1)}% Lm)`, `變壓器整合漏感或外加諧振電感`],
+    ['諧振電容 Cr', `${optS.Cr_nF.toFixed(1)} nF`, `${commS.Cr_nF} nF (E12)`, `Vpk=${rMax.voltages.vCrMax.toFixed(0)}V (建議 ≥${vCrRated}V C0G/Film)`, `調諧 fr=${optS.fr_kHz.toFixed(1)}kHz 達成次級 ZCS`],
+    ['輸出電容 Co', `${optS.Co_uF.toFixed(0)} µF`, `${commS.Co_uF} µF (標準值)`, `Ico_rms=${rNom.currents.iCoRms.toFixed(2)}A · ΔVo≈${rNom.voltages.vOutRipplePP_mV.toFixed(0)}mVpp`, `滿足 ≤ ${state.spec.voRipplePct}% 輸出漣波規格`],
+    ['死區時間 td21 (S2→S1)', `${optS.td21_ns} ns`, `${commS.td21_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s1.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s1.tdMax ? Math.round(rNom.zvs.s1.tdMax * 1e9) : '∞'} ns]`, `計入 Cds1+Cds2+Cd/N² (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)`],
+    ['死區時間 td12 (S1→S2)', `${optS.td12_ns} ns`, `${commS.td12_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s2.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s2.tdMax ? Math.round(rNom.zvs.s2.tdMax * 1e9) : '∞'} ns]`, `緊貼 td_min 降 GaN 3Q / 體二極體損耗`],
+    ['主開關 S1 / S2', state.spec.sw1.name, `耐壓 ≥ ${vSwRated} V`, `Is1=${rMin.currents.iS1Rms.toFixed(2)}A / Is2=${rMin.currents.iS2Rms.toFixed(2)}A`, `切換損耗 ${rNom.losses.pSwTotal.toFixed(2)}W · 導通 ${rNom.losses.pCondTotal.toFixed(2)}W`],
+    ['二次側整流 D / SR', state.spec.rect.name, `耐壓 ≥ ${vDRated} V`, `VD_max=${rMax.voltages.vDiodeMax.toFixed(0)}V · Isec_rms=${rNom.currents.iSecRms.toFixed(2)}A`, `Cd=${state.spec.rect.cd}pF (反射 ${rNom.capacitances.cdReflected_pF.toFixed(1)}pF)`]
+  ];
+
+  $('p1-table-optimal-bom').innerHTML = `
+    <thead>
+      <tr>
+        <th>零件項目</th>
+        <th class="num">理論最佳值</th>
+        <th class="num">建議商用標準值</th>
+        <th>額定應力需求</th>
+        <th>設計依據</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows.map(r => `
+        <tr>
+          <td><strong>${r[0]}</strong></td>
+          <td class="num"><strong>${r[1]}</strong></td>
+          <td class="num" style="color:#047857; font-weight:700;">${r[2]}</td>
+          <td class="mono" style="font-size:11.5px;">${r[3]}</td>
+          <td style="font-size:12px; color:#475569;">${r[4]}</td>
+        </tr>
+      `).join('')}
+    </tbody>
+  `;
+
+  // Optimal SVG Preview
+  renderAhbSchematic($('p1-schematic-container'), { ...state.spec, ...optS }, rNom, null);
+
+  // Full-Line Check Table (Vin_min / Vin_nom / Vin_max)
+  const linePoints = [
+    { label: `Vin_min (${state.spec.vinMin}V)`, r: rMin },
+    { label: `Vin_nom (${state.spec.vinNom}V)`, r: rNom },
+    { label: `Vin_max (${state.spec.vinMax}V)`, r: rMax }
+  ];
+  $('p1-table-line-check').innerHTML = `
+    <thead>
+      <tr>
+        <th>輸入工況 (${opt.voMax}V/${opt.ioAtVoMax}A)</th>
+        <th class="num">fs (kHz)</th>
+        <th class="num">D (%)</th>
+        <th class="num">VCr_max</th>
+        <th class="num">VD_max</th>
+        <th class="num">Ipri_rms</th>
+        <th>S1 / S2 ZVS</th>
+        <th class="num">總損耗</th>
+        <th class="num">效率 η</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${linePoints.map(lp => {
+        const bothOk = lp.r.zvs.s1.zvsStatus === 'full' && lp.r.zvs.s2.zvsStatus === 'full';
+        const zvsCell = bothOk
+          ? statusBadgeHtml('full', 'S1/S2 OK')
+          : `${statusBadgeHtml(lp.r.zvs.s1.zvsStatus, `S1:${lp.r.zvs.s1.zvsStatus.toUpperCase()}`)}`;
+        return `
+        <tr>
+          <td><strong>${lp.label}</strong></td>
+          <td class="num">${lp.r.timing.fs_kHz.toFixed(1)}</td>
+          <td class="num">${(lp.r.timing.D * 100).toFixed(1)}%</td>
+          <td class="num">${lp.r.voltages.vCrMax.toFixed(0)} V</td>
+          <td class="num">${lp.r.voltages.vDiodeMax.toFixed(0)} V</td>
+          <td class="num">${lp.r.currents.iPriRms.toFixed(2)} A</td>
+          <td>${zvsCell}</td>
+          <td class="num">${lp.r.losses.pLossTotal.toFixed(2)} W</td>
+          <td class="num"><strong>${lp.r.losses.efficiency.toFixed(2)}%</strong></td>
+        </tr>`;
+      }).join('')}
+    </tbody>
+  `;
+}
+
+// ---------- Page 2 UI Sync & Recomputation ----------
+function syncPage2UiFromState() {
+  const a = state.actual;
+
+  $('in-np').value = a.Np;
+  $('in-ns').value = a.Ns;
+  $('in-n').value = a.N;
+  $('in-lm').value = a.Lm_uH;
+  $('in-lr').value = a.Lr_uH;
+  $('in-cr').value = a.Cr_nF;
+  $('in-co').value = a.Co_uF;
+  $('select-core').value = a.coreId;
+  $('in-rac-pri').value = a.rAcPri;
+  $('in-rac-sec').value = a.rAcSec;
+  $('in-esr-cr').value = a.esrCr;
+  $('in-esr-co').value = a.esrCo;
+
+  $('range-td21').value = Math.min(500, Math.max(15, a.td21_ns));
+  $('num-td21').value = a.td21_ns;
+  $('range-td12').value = Math.min(350, Math.max(15, a.td12_ns));
+  $('num-td12').value = a.td12_ns;
+
+  document.querySelectorAll('[data-sw-tech]').forEach(b => b.classList.toggle('active', b.dataset.swTech === a.swTech));
+  populateDeviceDropdown('select-sw-preset', SWITCH_LIBRARY[a.swTech], a.swPresetId);
+  $('in-sw-rdson').value = +(a.sw1.rdsOn25 * 1000).toFixed(1);
+  $('in-sw-cotr').value = a.sw1.coTr;
+  $('in-sw-coer').value = a.sw1.coEr;
+  $('in-sw-qg').value = a.sw1.qg;
+  $('in-sw-tf').value = a.sw1.tf;
+  $('in-sw-vsd').value = a.sw1.vsd;
+  $('in-sw-qrr').value = a.sw1.qrr;
+  $('in-sw-tj').value = a.tjSwitch;
+  $('in-cstray').value = a.cStray;
+
+  document.querySelectorAll('[data-rect-type]').forEach(b => b.classList.toggle('active', b.dataset.rectType === a.rectType));
+  populateDeviceDropdown('select-rect-preset', RECTIFIER_LIBRARY[a.rectType], a.rectPresetId);
+  $('in-rect-cd').value = a.rect.cd;
+  if (a.rect.type === 'sr') {
+    $('wrap-rect-vf').style.display = 'none';
+    $('wrap-rect-rdson').style.display = 'flex';
+    $('in-rect-rdson').value = +(a.rect.rdsOn25 * 1000).toFixed(2);
+  } else {
+    $('wrap-rect-vf').style.display = 'flex';
+    $('wrap-rect-rdson').style.display = 'none';
+    $('in-rect-vf').value = a.rect.vf;
+  }
+
+  document.querySelectorAll('[data-p2-control-mode]').forEach(b => b.classList.toggle('active', b.dataset.p2ControlMode === a.controlMode));
+  $('p2-fs-nom').value = a.fsNom;
+  $('p2-fs-min').value = a.fsMin;
+  $('p2-fs-max').value = a.fsMax;
+  $('p2-fs-min').disabled = a.controlMode === 'fixed_freq';
+  $('p2-fs-max').disabled = a.controlMode === 'fixed_freq';
+
+  // Operating point controls
+  syncPage2OpBar();
+  updatePage2OptimalHintsAndBanner();
+}
+
+function syncPage2OpBar() {
   const rVin = $('range-op-vin');
-  rVin.min = state.vinMin;
-  rVin.max = state.vinMax;
-  state.opVin = Math.min(state.vinMax, Math.max(state.vinMin, state.opVin));
+  rVin.min = state.spec.vinMin;
+  rVin.max = state.spec.vinMax;
+  state.opVin = Math.min(state.spec.vinMax, Math.max(state.spec.vinMin, state.opVin));
   rVin.value = state.opVin;
   $('val-op-vin').textContent = `${Math.round(state.opVin)} V`;
 
   $('range-op-load').value = state.opLoadPct;
   $('val-op-load').textContent = `${state.opLoadPct}%`;
 
-  // Dead time sliders
-  $('range-td21').value = state.td21_ns;
-  $('val-td21').textContent = `${state.td21_ns} ns`;
-  $('range-td12').value = state.td12_ns;
-  $('val-td12').textContent = `${state.td12_ns} ns`;
-
-  // Switch fields
-  populateSwitchSelect();
-  $('in-sw-rdson').value = +(state.sw1.rdsOn25 * 1000).toFixed(1);
-  $('in-sw-cotr').value = state.sw1.coTr;
-  $('in-sw-coer').value = state.sw1.coEr;
-  $('in-sw-qg').value = state.sw1.qg;
-  $('in-sw-tf').value = state.sw1.tf;
-  $('in-sw-vsd').value = state.sw1.vsd;
-  $('in-sw-qrr').value = state.sw1.qrr;
-  $('in-sw-tj').value = state.tjSwitch;
-  $('in-cstray').value = state.cStray;
-
-  // Rectifier fields
-  populateRectSelect();
-  $('in-rect-cd').value = state.rect.cd;
-  if (state.rect.type === 'sr') {
-    $('wrap-rect-vf').style.display = 'none';
-    $('wrap-rect-rdson').style.display = 'flex';
-    $('in-rect-rdson').value = +(state.rect.rdsOn25 * 1000).toFixed(2);
+  const pdoWrap = $('p2-pdo-select-wrap');
+  const pdoSel = $('p2-select-pdo');
+  if (state.spec.outputMode === 'multi' && state.spec.pdos.length > 0) {
+    pdoWrap.style.display = 'flex';
+    pdoSel.innerHTML = '';
+    state.spec.pdos.forEach((p, idx) => {
+      const opt = document.createElement('option');
+      opt.value = idx;
+      opt.textContent = p.label || `${p.vo}V / ${p.io}A`;
+      pdoSel.appendChild(opt);
+    });
+    state.activePdoIndex = Math.min(state.activePdoIndex, state.spec.pdos.length - 1);
+    pdoSel.value = state.activePdoIndex;
   } else {
-    $('wrap-rect-vf').style.display = 'flex';
-    $('wrap-rect-rdson').style.display = 'none';
-    $('in-rect-vf').value = state.rect.vf;
+    pdoWrap.style.display = 'none';
   }
-
-  // Tank fields
-  $('in-n').value = state.N;
-  $('in-lm').value = state.Lm_uH;
-  $('in-lr').value = state.Lr_uH;
-  $('in-cr').value = state.Cr_nF;
-  $('in-co').value = state.Co_uF;
-  $('select-core').value = state.coreId;
-  $('in-np').value = state.Np;
-  $('in-rac-pri').value = state.rAcPri;
-  $('in-rac-sec').value = state.rAcSec;
-  $('in-esr-cr').value = state.esrCr;
-  $('in-esr-co').value = state.esrCo;
-
-  renderPdoEditor();
 }
 
-function renderPdoEditor() {
-  const wrap = $('pdo-editor-list');
-  wrap.innerHTML = '';
-  state.pdos.forEach((pdo, idx) => {
-    const row = document.createElement('div');
-    row.className = `pdo-row ${idx === state.activePdoIndex ? 'active' : ''}`;
-    row.innerHTML = `
-      <input type="radio" name="active-pdo" ${idx === state.activePdoIndex ? 'checked' : ''} aria-label="選擇 PDO ${idx + 1}" />
-      <input type="number" class="pdo-vo" value="${pdo.vo}" step="0.5" min="3.3" max="60" title="輸出電壓 Vo (V)" />
-      <input type="number" class="pdo-io" value="${pdo.io}" step="0.25" min="0.2" max="20" title="額定電流 Io (A)" />
-      <button type="button" class="pdo-del-btn" title="刪除此組 PDO" ${state.pdos.length <= 1 ? 'disabled' : ''}>×</button>
-    `;
-    row.addEventListener('click', (e) => {
-      if (e.target.classList.contains('pdo-del-btn')) return;
-      state.activePdoIndex = idx;
-      renderPdoEditor();
-      recomputeAndRender();
-    });
-    row.querySelector('.pdo-vo').addEventListener('change', (e) => {
-      const v = Math.max(3.3, Math.min(80, parseFloat(e.target.value) || 5));
-      state.pdos[idx].vo = v;
-      state.pdos[idx].label = `${v}V / ${state.pdos[idx].io}A`;
-      recomputeAndRender();
-    });
-    row.querySelector('.pdo-io').addEventListener('change', (e) => {
-      const iVal = Math.max(0.2, Math.min(30, parseFloat(e.target.value) || 1));
-      state.pdos[idx].io = iVal;
-      state.pdos[idx].label = `${state.pdos[idx].vo}V / ${iVal}A`;
-      recomputeAndRender();
-    });
-    row.querySelector('.pdo-del-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (state.pdos.length <= 1) return;
-      state.pdos.splice(idx, 1);
-      state.activePdoIndex = Math.min(state.activePdoIndex, state.pdos.length - 1);
-      renderPdoEditor();
-      recomputeAndRender();
-    });
-    wrap.appendChild(row);
-  });
+function updatePage2OptimalHintsAndBanner() {
+  const optS = state.optResult?.optimal?.synth;
+  if (!optS) return;
+
+  $('hint-n').textContent = `建議 ${optS.N.toFixed(2)}`;
+  $('hint-lm').textContent = `建議 ${optS.Lm_uH}`;
+  $('hint-lr').textContent = `建議 ${optS.Lr_uH}`;
+  $('hint-cr').textContent = `建議 ${optS.Cr_nF}`;
+  $('hint-co').textContent = `建議 ${optS.Co_uF}`;
+  $('hint-td21').textContent = `建議 ${optS.td21_ns}`;
+  $('hint-td12').textContent = `建議 ${optS.td12_ns}`;
+
+  const a = state.actual;
+  const diffs = [];
+  if (Math.abs(a.N - optS.N) > 0.02) diffs.push(`N (${a.N} vs ${optS.N})`);
+  if (Math.abs(a.Lm_uH - optS.Lm_uH) > 0.5) diffs.push(`Lm (${a.Lm_uH} vs ${optS.Lm_uH}µH)`);
+  if (Math.abs(a.Lr_uH - optS.Lr_uH) > 0.05) diffs.push(`Lr (${a.Lr_uH} vs ${optS.Lr_uH}µH)`);
+  if (Math.abs(a.Cr_nF - optS.Cr_nF) > 0.05) diffs.push(`Cr (${a.Cr_nF} vs ${optS.Cr_nF}nF)`);
+  if (Math.abs(a.Co_uF - optS.Co_uF) > 1) diffs.push(`Co (${a.Co_uF} vs ${optS.Co_uF}µF)`);
+  if (Math.abs(a.td21_ns - optS.td21_ns) > 1) diffs.push(`td21 (${a.td21_ns} vs ${optS.td21_ns}ns)`);
+
+  const banner = $('p2-sync-banner');
+  if (diffs.length > 0) {
+    banner.classList.add('modified');
+    $('p2-sync-text').innerHTML = `<strong>實選零件模式（已調整）：</strong> ${diffs.join(' · ')} — 下方電壓、電流與波形皆已依您的實選數值即時重算。`;
+  } else {
+    banner.classList.remove('modified');
+    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改手邊現有零件值（如標準電容 Cr 或實測漏感 Lr）以檢視波形變化。`;
+  }
 }
 
-// ---------- Core Recomputation & Rendering ----------
-function recomputeAndRender() {
+function recomputePage2() {
+  syncPage2OpBar();
+  updatePage2OptimalHintsAndBanner();
+
+  const params = getVerifyEngineParams();
   const { vo, ioMax, label } = getActiveVoIo();
   const io = Math.max(0.05, ioMax * (state.opLoadPct / 100));
 
-  const res = solveOperatingPoint(state, {
+  const res = solveOperatingPoint(params, {
     vin: state.opVin,
     vo,
     io,
@@ -379,32 +665,29 @@ function recomputeAndRender() {
   });
   state.lastResult = res;
 
-  // Compute secondary sweeps
-  state.lastDtSweep = sweepDeadTime21(state, res);
-  state.lastZvsMatrix = computeZvsMatrix(state, vo, ioMax);
-  state.lastEffCurves = sweepLoadEfficiency(state, vo, ioMax);
-  state.lastPdoResults = state.outputMode === 'multi' ? evaluateAllPdos(state, state.opVin) : [];
+  state.lastDtSweep = sweepDeadTime21(params, res);
+  state.lastZvsMatrix = computeZvsMatrix(params, vo, ioMax);
+  state.lastEffCurves = sweepLoadEfficiency(params, vo, ioMax);
+  state.lastPdoResults = state.spec.outputMode === 'multi' ? evaluateAllPdos(params, state.opVin) : [];
 
-  // Operating point badge
-  $('op-active-badge').textContent = `工況: ${label} × ${state.opLoadPct}% (${(vo * io).toFixed(1)} W) @ ${Math.round(state.opVin)}V`;
+  $('op-active-badge').textContent = `${label} × ${state.opLoadPct}% (${(vo * io).toFixed(1)} W) @ ${Math.round(state.opVin)}V`;
 
-  // Schematic
-  renderAhbSchematic($('schematic-container'), state, res, focusSidebarSection);
+  renderAhbSchematic($('p2-schematic-container'), params, res, focusSidebarSection);
 
-  // Quick notes in sidebar
+  // Sidebar quick notes
   const tdMinStr = res.zvs.s1.tdMin !== null ? `${Math.round(res.zvs.s1.tdMin * 1e9)} ns` : '無法達成';
   const tdMaxStr = res.zvs.s1.tdMax !== null ? `${Math.round(res.zvs.s1.tdMax * 1e9)} ns` : '—';
   const tdRecStr = res.zvs.s1.tdRecommended !== null ? `${Math.round(res.zvs.s1.tdRecommended * 1e9)} ns` : '—';
   $('dt-quick-summary').innerHTML = `
-    <strong>S1 安全 ZVS 窗：</strong> [${tdMinStr} ~ ${tdMaxStr}]<br/>
+    <strong>實選零件 S1 安全 ZVS 窗：</strong> [${tdMinStr} ~ ${tdMaxStr}]<br/>
     <strong>建議 td21：</strong> <span class="mono">${tdRecStr}</span> ｜
-    <strong>死區導通損耗：</strong> <span class="mono">${res.losses.pDtTotal.toFixed(2)} W</span>
+    <strong>死區損耗：</strong> <span class="mono">${res.losses.pDtTotal.toFixed(2)} W</span>
   `;
 
   $('cd-reflect-note').innerHTML = `
     <strong>反射至一次側電容 Cd / N²：</strong>
-    <span class="mono">${state.rect.cd} pF / ${state.N.toFixed(2)}² = <strong>${res.capacitances.cdReflected_pF.toFixed(1)} pF</strong></span>
-    （佔總 ZVS 節點電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）
+    <span class="mono">${params.rect.cd} pF / ${params.N.toFixed(2)}² = <strong>${res.capacitances.cdReflected_pF.toFixed(1)} pF</strong></span>
+    （佔總 ZVS 電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）
   `;
 
   // KPI Strip
@@ -424,30 +707,69 @@ function recomputeAndRender() {
   $('kpi-fs').textContent = `${res.timing.fs_kHz.toFixed(1)} kHz`;
   $('kpi-duty').textContent = `D = ${(res.timing.D * 100).toFixed(1)}% · fr = ${res.timing.fr_kHz.toFixed(1)} kHz`;
 
-  // Render tables & active tab charts
-  renderZvsTabDetails(res);
-  renderWaveformMetricsTable(res);
+  // Render Page 2 Tables & Visible Tab Charts
+  renderPage2KeyVoltagesCurrents(res);
+  renderZvsTabDetails(res, params);
   renderLossTabDetails(res);
-  renderBomAndMagneticsTables(res);
-  renderVisibleTabCharts();
+  renderBomAndMagneticsTables(res, params);
+  renderPage2VisibleCharts();
 }
 
-function renderVisibleTabCharts() {
+function renderPage2VisibleCharts() {
+  if (state.activePage !== 'page-verify') return;
   const res = state.lastResult;
   if (!res) return;
 
-  if (state.activeTab === 'tab-zvs') {
-    drawDeadTimeSweepChart($('canvas-dt-sweep'), state.lastDtSweep, state.td21_ns, res.opPoint.vin);
-    drawDeadTimeZoomChart($('canvas-dt-zoom'), res, state);
-  } else if (state.activeTab === 'tab-waveforms') {
+  if (state.activeTab === 'tab-waveforms') {
     drawSteadyStateWaveforms($('canvas-waveforms'), res, state.waveformHoverFrac);
+  } else if (state.activeTab === 'tab-zvs') {
+    drawDeadTimeSweepChart($('canvas-dt-sweep'), state.lastDtSweep, state.actual.td21_ns, res.opPoint.vin);
+    drawDeadTimeZoomChart($('canvas-dt-zoom'), res, state.actual);
   } else if (state.activeTab === 'tab-losses') {
     drawLossBreakdownChart($('canvas-loss-bars'), res.losses);
     drawEfficiencyCurves($('canvas-eff-curves'), state.lastEffCurves);
   }
 }
 
-function renderZvsTabDetails(res) {
+function renderPage2KeyVoltagesCurrents(res) {
+  const v = res.voltages;
+  const c = res.currents;
+  const t = res.timing;
+
+  $('wf-period-caption').textContent = `Ts = ${t.Ts_us.toFixed(2)} µs (fs = ${t.fs_kHz.toFixed(1)} kHz) ｜ ton1 = ${t.ton1_us.toFixed(2)} µs ｜ ton2 = ${t.ton2_us.toFixed(2)} µs`;
+
+  $('table-key-voltages').innerHTML = `
+    <thead>
+      <tr><th>節點電壓項目</th><th class="num">數值</th><th>說明 / 檢核</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>開關節點峰值 Vsw_max (Vds1 / Vds2)</td><td class="num"><strong>${v.vDsMax.toFixed(1)} V</strong></td><td>等於輸入母線 Vin</td></tr>
+      <tr><td>S1 導通瞬間殘留電壓 Vds1_on</td><td class="num"><strong>${res.zvs.s1.vDs1On.toFixed(1)} V</strong></td><td>${statusBadgeHtml(res.zvs.s1.zvsStatus)}</td></tr>
+      <tr><td>S2 導通瞬間殘留電壓 Vds2_on</td><td class="num"><strong>${res.zvs.s2.vDs2On.toFixed(1)} V</strong></td><td>${statusBadgeHtml(res.zvs.s2.zvsStatus)}</td></tr>
+      <tr><td>諧振電容平均電壓 VCr_avg</td><td class="num"><strong>${v.vCrAvg.toFixed(1)} V</strong></td><td>約 D · Vin (${(t.D * res.opPoint.vin).toFixed(1)} V)</td></tr>
+      <tr><td>諧振電容峰／谷值 VCr_max / min</td><td class="num"><strong>${v.vCrMax.toFixed(1)} / ${v.vCrMin.toFixed(1)} V</strong></td><td>漣波 ΔVCr = ${v.vCrRipplePP.toFixed(1)} Vpp</td></tr>
+      <tr><td>二次側整流反向峰值 VD_max</td><td class="num"><strong>${v.vDiodeMax.toFixed(1)} V</strong></td><td>S1 導通時之反射反壓</td></tr>
+      <tr><td>輸出電壓 Vo 與預估漣波 ΔVo</td><td class="num"><strong>${res.opPoint.vo.toFixed(2)} V</strong></td><td>預估漣波 ≈ ${v.vOutRipplePP_mV.toFixed(1)} mVpp</td></tr>
+    </tbody>
+  `;
+
+  $('table-key-currents').innerHTML = `
+    <thead>
+      <tr><th>支路電流項目</th><th class="num">數值</th><th>說明 / 檢核</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>一次側諧振電流有效值 Ipri_rms (iLr)</td><td class="num"><strong>${c.iPriRms.toFixed(2)} A</strong></td><td>峰值 +${c.iPriPk.toFixed(2)} / ${c.iPriMin.toFixed(2)} A</td></tr>
+      <tr><td>激磁電流峰值／負向谷值 Im_max / min</td><td class="num"><strong>+${c.iLmMax.toFixed(2)} / ${c.iLmMin.toFixed(2)} A</strong></td><td>平均 ${c.iLmAvg.toFixed(2)} A (ΔIm=${(c.iLmMax - c.iLmMin).toFixed(2)}A)</td></tr>
+      <tr><td>高側開關 S1 電流 Is1_rms / 關斷 Ioff1</td><td class="num"><strong>${c.iS1Rms.toFixed(2)} / ${c.iS1Off.toFixed(2)} A</strong></td><td>S1 導通區間 [0, ton1]</td></tr>
+      <tr><td>低側開關 S2 電流 Is2_rms / 關斷 Ioff2</td><td class="num"><strong>${c.iS2Rms.toFixed(2)} / ${c.iS2Off.toFixed(2)} A</strong></td><td>負向 Ioff2 驅動 S1 ZVS</td></tr>
+      <tr><td>二次側整流電流 Isec_rms / 峰值 Ipk</td><td class="num"><strong>${c.iSecRms.toFixed(2)} / ${c.iSecPk.toFixed(2)} A</strong></td><td>${t.secReachedZcs ? '● 達成 ZCS 軟關斷' : '▲ 未達 ZCS'}</td></tr>
+      <tr><td>二次側平均輸出電流 Isec_avg (Io)</td><td class="num"><strong>${c.iSecAvg.toFixed(3)} A</strong></td><td>目標負載 ${res.opPoint.io.toFixed(2)} A</td></tr>
+      <tr><td>輸出電容漣波電流 Ico_rms</td><td class="num"><strong>${c.iCoRms.toFixed(2)} A</strong></td><td>Co 耐漣波電流選型依據</td></tr>
+    </tbody>
+  `;
+}
+
+function renderZvsTabDetails(res, params) {
   const cap = res.capacitances;
   const tot = Math.max(1e-6, cap.cTotal_pF);
   const segs = [
@@ -475,37 +797,36 @@ function renderZvsTabDetails(res) {
       <tr><td>總等效節點電容 Ceq (tr)</td><td class="num">${cap.cTotal_pF.toFixed(1)} pF</td><td class="num">含 Cd/N²=${cap.cdReflected_pF.toFixed(1)} pF</td></tr>
       <tr><td>S1 ZVS 所需最小負向電流</td><td class="num">${res.zvs.iZvs1MinReq.toFixed(2)} A</td><td class="num">實際 |iLr|=${res.zvs.iZvs1Actual.toFixed(2)} A</td></tr>
       <tr><td>S1 電感可用儲能 vs 需求</td><td class="num">${res.zvs.s1EnergyAvail_uJ.toFixed(1)} µJ</td><td class="num">需求 ${res.zvs.s1EnergyReq_uJ.toFixed(1)} µJ (${res.zvs.s1EnergyMarginRatio.toFixed(2)}×)</td></tr>
-      <tr><td>S1 安全死區窗 [td21_min, max]</td><td class="num">${s1.tdMin !== null ? Math.round(s1.tdMin * 1e9) : '--'} ~ ${s1.tdMax !== null ? Math.round(s1.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${state.td21_ns} ns</td></tr>
-      <tr><td>S2 安全死區窗 [td12_min, max]</td><td class="num">${s2.tdMin !== null ? Math.round(s2.tdMin * 1e9) : '--'} ~ ${s2.tdMax !== null ? Math.round(s2.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${state.td12_ns} ns</td></tr>
-      <tr><td>Dead-Time 體二極體/3Q 總損耗</td><td class="num">${res.losses.pDtTotal.toFixed(3)} W</td><td class="num">Vsd = ${state.sw1.vsd.toFixed(1)} V</td></tr>
+      <tr><td>S1 安全死區窗 [td21_min, max]</td><td class="num">${s1.tdMin !== null ? Math.round(s1.tdMin * 1e9) : '--'} ~ ${s1.tdMax !== null ? Math.round(s1.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${params.td21_ns} ns</td></tr>
+      <tr><td>S2 安全死區窗 [td12_min, max]</td><td class="num">${s2.tdMin !== null ? Math.round(s2.tdMin * 1e9) : '--'} ~ ${s2.tdMax !== null ? Math.round(s2.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${params.td12_ns} ns</td></tr>
+      <tr><td>Dead-Time 體二極體/3Q 總損耗</td><td class="num">${res.losses.pDtTotal.toFixed(3)} W</td><td class="num">Vsd = ${params.sw1.vsd.toFixed(1)} V</td></tr>
     </tbody>
   `;
 
-  // Engineering diagnostic advice
   const advices = [];
   if (s1.zvsStatus === 'full') {
     advices.push({
       level: 'ok',
       tag: 'S1 ZVS',
-      text: `高側開關 S1 在目前工況已達成完整零電壓切換（Vds1_on = 0V）。安全死區窗為 ${Math.round(s1.tdMin * 1e9)}–${s1.tdMax ? Math.round(s1.tdMax * 1e9) : '∞'} ns。`
+      text: `實選零件在目前工況已達成高側 S1 完整零電壓切換（Vds1_on = 0V）。安全死區窗為 ${Math.round(s1.tdMin * 1e9)}–${s1.tdMax ? Math.round(s1.tdMax * 1e9) : '∞'} ns。`
     });
   } else if (s1.lostZvsByOvershoot) {
     advices.push({
       level: 'err',
       tag: 'td21 過長',
-      text: `Dead Time td21 (${state.td21_ns} ns) 超過上限 ${Math.round(s1.tdMax * 1e9)} ns！負向電流已歸零並造成 Vsw 反彈下降，使 S1 喪失 ZVS（殘留 ${s1.vDs1On.toFixed(0)}V）。請將 td21 縮短至 ${Math.round(s1.tdRecommended * 1e9)} ns 附近。`
+      text: `Dead Time td21 (${params.td21_ns} ns) 超過上限 ${Math.round(s1.tdMax * 1e9)} ns！負向電流歸零後 Vsw 反彈下降造成失鎖（殘留 ${s1.vDs1On.toFixed(0)}V）。建議縮短至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
     });
   } else if (s1.reachedZvsEver && s1.tdMin !== null) {
     advices.push({
       level: 'warn',
       tag: 'td21 過短',
-      text: `電感能量足以達成 S1 ZVS，但目前 td21 (${state.td21_ns} ns) 短於最小轉態時間 ${Math.round(s1.tdMin * 1e9)} ns，導致殘留電壓 ${s1.vDs1On.toFixed(0)}V 與 ${res.losses.pS1On.toFixed(2)}W 開通損耗。建議調增 td21 至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
+      text: `電感儲能足以達成 ZVS，但目前 td21 (${params.td21_ns} ns) 短於最小轉態時間 ${Math.round(s1.tdMin * 1e9)} ns，殘留電壓 ${s1.vDs1On.toFixed(0)}V。建議調增至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
     });
   } else {
     advices.push({
       level: 'err',
       tag: '能量不足',
-      text: `S1 負向激磁電流不足（實際 ${res.zvs.iZvs1Actual.toFixed(2)}A < 需求 ${res.zvs.iZvs1MinReq.toFixed(2)}A），Vsw 最高僅升至 ${s1.vSwPeakEver.toFixed(0)}V（目標 ${res.opPoint.vin}V）。建議：適度降低 Lm 以增加 ΔiLm、或調低工作頻率 fs、或選用較低 Cds/Cd 元件。`
+      text: `負向激磁電流不足（實際 ${res.zvs.iZvs1Actual.toFixed(2)}A < 需求 ${res.zvs.iZvs1MinReq.toFixed(2)}A），Vsw 最高僅升至 ${s1.vSwPeakEver.toFixed(0)}V（目標 ${res.opPoint.vin}V）。建議調低實際 Lm 或降頻。`
     });
   }
 
@@ -513,15 +834,15 @@ function renderZvsTabDetails(res) {
     advices.push({
       level: 'warn',
       tag: '非 ZCS',
-      text: `S2 關斷時二次側整流電流尚未歸零！變壓器仍被鉗位，導致 td21 期間僅能依靠漏感 Lr 進行 ZVS 換向（且二極體有反向恢復風險）。建議減小 Cr 或微調 Lr 使諧振頻率 fr 略高於目前值。`
+      text: `實選 Cr (${params.Cr_nF} nF) / Lr (${params.Lr_uH} µH) 使二次側於 S2 關斷時仍未歸零，僅能靠漏感 Lr 換向。建議改用較小 Cr 電容以提高諧振頻率 fr。`
     });
   }
 
-  if (state.sw1.tech === 'gan' && res.losses.pDtTotal > 0.35) {
+  if (params.sw1.tech === 'gan' && res.losses.pDtTotal > 0.35) {
     advices.push({
       level: 'warn',
       tag: 'GaN 3Q',
-      text: `GaN HEMT 第三象限反向導通壓降較高（Vsd ≈ ${state.sw1.vsd}V），目前 Dead-Time 導通損耗達 ${res.losses.pDtTotal.toFixed(2)}W。建議將 td21 / td12 緊貼 td_min + 15~20ns 以顯著降低死區損耗。`
+      text: `GaN 第三象限壓降較高（Vsd ≈ ${params.sw1.vsd}V），目前 Dead-Time 損耗達 ${res.losses.pDtTotal.toFixed(2)}W，建議將 td21/td12 貼近 td_min + 15ns。`
     });
   }
 
@@ -529,7 +850,7 @@ function renderZvsTabDetails(res) {
     advices.push({
       level: 'warn',
       tag: 'Cd 影響',
-      text: `二次側寄生電容反射值 Cd/N² = ${cap.cdReflected_pF.toFixed(1)} pF 佔總 ZVS 節點電容 ${cap.cdSharePct.toFixed(1)}%，對死區時間與 ZVS 能量影響顯著，建議評估低 Coss SR MOSFET 或提高匝比 N。`
+      text: `反射電容 Cd/N² = ${cap.cdReflected_pF.toFixed(1)} pF 佔總 ZVS 節點電容 ${cap.cdSharePct.toFixed(1)}%，對死區轉態影響顯著。`
     });
   }
 
@@ -537,7 +858,7 @@ function renderZvsTabDetails(res) {
     advices.push({
       level: 'err',
       tag: '磁芯飽和',
-      text: `變壓器峰值磁通密度 Bpeak = ${res.magnetics.bPeak_T.toFixed(3)} T 已逼近磁芯飽和上限 (${res.magnetics.bSat_T} T)！請增加一次側匝數 Np 或選用更大截面積 Ae 之磁芯。`
+      text: `峰值磁通密度 Bpeak = ${res.magnetics.bPeak_T.toFixed(3)} T 逼近飽和上限 (${res.magnetics.bSat_T} T)！請增加實際 Np 或改用更大磁芯。`
     });
   }
 
@@ -564,43 +885,11 @@ function renderZvsTabDetails(res) {
   $('table-zvs-matrix').innerHTML = html;
 }
 
-function renderWaveformMetricsTable(res) {
-  const c = res.currents;
-  const v = res.voltages;
-  const t = res.timing;
-  $('table-waveform-metrics').innerHTML = `
-    <thead>
-      <tr>
-        <th>量測項目</th><th class="num">數值</th>
-        <th>量測項目</th><th class="num">數值</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>一次側總電流 Ipri_rms</td><td class="num">${c.iPriRms.toFixed(2)} A</td>
-        <td>S1 / S2 有效電流 (Is1 / Is2)</td><td class="num">${c.iS1Rms.toFixed(2)} / ${c.iS2Rms.toFixed(2)} A</td>
-      </tr>
-      <tr>
-        <td>激磁電流峰值 Im_max / 負向 Im_min</td><td class="num">+${c.iLmMax.toFixed(2)} / ${c.iLmMin.toFixed(2)} A</td>
-        <td>二次側電流 Isec_pk / Isec_rms</td><td class="num">${c.iSecPk.toFixed(2)} / ${c.iSecRms.toFixed(2)} A</td>
-      </tr>
-      <tr>
-        <td>諧振電容電壓 VCr_avg (漣波 ΔVCr)</td><td class="num">${v.vCrAvg.toFixed(1)} V (${v.vCrRipplePP.toFixed(1)} Vpp)</td>
-        <td>二次側整流反向耐壓 VD_max</td><td class="num">${v.vDiodeMax.toFixed(1)} V</td>
-      </tr>
-      <tr>
-        <td>S1 導通時間 ton1 / S2 導通時間 ton2</td><td class="num">${t.ton1_us.toFixed(2)} / ${t.ton2_us.toFixed(2)} µs</td>
-        <td>二次側整流狀態 (ZCS)</td><td class="num">${t.secReachedZcs ? '達成 ZCS 軟關斷' : '未歸零 (硬關斷)'}</td>
-      </tr>
-    </tbody>
-  `;
-}
-
 function renderLossTabDetails(res) {
   $('loss-total-caption').textContent = `總損耗: ${res.losses.pLossTotal.toFixed(2)} W ｜ 輸出: ${res.opPoint.pOut.toFixed(1)} W ｜ 效率: ${res.losses.efficiency.toFixed(2)}%`;
 
   const pdoBlock = $('pdo-summary-block');
-  if (state.outputMode === 'multi' && state.lastPdoResults.length > 0) {
+  if (state.spec.outputMode === 'multi' && state.lastPdoResults.length > 0) {
     pdoBlock.style.display = 'flex';
     let html = `
       <thead>
@@ -639,8 +928,7 @@ function renderLossTabDetails(res) {
     tbl.querySelectorAll('tr[data-pdo-idx]').forEach(tr => {
       tr.addEventListener('click', () => {
         state.activePdoIndex = parseInt(tr.dataset.pdoIdx, 10);
-        renderPdoEditor();
-        recomputeAndRender();
+        recomputePage2();
       });
     });
   } else {
@@ -648,27 +936,38 @@ function renderLossTabDetails(res) {
   }
 }
 
-function renderBomAndMagneticsTables(res) {
+function renderBomAndMagneticsTables(res, params) {
+  const optS = state.optResult?.optimal?.synth;
   const c = res.currents;
   const v = res.voltages;
+
+  const fmtDelta = (actualVal, optVal, unit = '') => {
+    if (optVal === undefined || optVal === null) return '—';
+    const diff = actualVal - optVal;
+    if (Math.abs(diff) < 0.05) return `<span class="delta-tag">同建議 (${optVal}${unit})</span>`;
+    const pct = (diff / Math.max(1e-9, optVal)) * 100;
+    return `<span class="delta-tag changed">建議 ${optVal}${unit} (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
+  };
+
   const rows = [
-    ['高側開關 S1', state.sw1.name, `Vds ≥ ${(state.vinMax * 1.25).toFixed(0)} V`, `Irms=${c.iS1Rms.toFixed(2)}A, Ipk=${c.iPriPk.toFixed(2)}A`, `${(res.losses.pS1On + res.losses.pS1Off + res.losses.pS1Cond + res.losses.pDt1).toFixed(2)} W`],
-    ['低側開關 S2', state.sw2.name, `Vds ≥ ${(state.vinMax * 1.25).toFixed(0)} V`, `Irms=${c.iS2Rms.toFixed(2)}A, Ioff=${Math.abs(c.iS2Off).toFixed(2)}A`, `${(res.losses.pS2On + res.losses.pS2Off + res.losses.pS2Cond + res.losses.pDt2).toFixed(2)} W`],
-    ['變壓器激磁電感 Lm', `${state.Lm_uH.toFixed(0)} µH (N = ${state.N.toFixed(2)}:1)`, `Np=${state.Np}T / Ns=${res.magnetics.Ns}T`, `Ipk=${c.iLmMax.toFixed(2)}A, ΔI=${(c.iLmMax - c.iLmMin).toFixed(2)}A`, `${res.losses.pXfrmTotal.toFixed(2)} W`],
-    ['諧振／漏感 Lr', `${state.Lr_uH.toFixed(1)} µH (${((state.Lr_uH / state.Lm_uH) * 100).toFixed(1)}% Lm)`, `fr = ${res.timing.fr_kHz.toFixed(1)} kHz`, `Irms=${c.iPriRms.toFixed(2)}A`, '計入變壓器'],
-    ['諧振電容 Cr', `${state.Cr_nF.toFixed(1)} nF (低損耗 C0G / Film)`, `Vpk=${v.vCrMax.toFixed(0)} V (建議 ≥${Math.ceil(v.vCrMax * 1.4 / 50) * 50}V)`, `Irms=${c.iPriRms.toFixed(2)}A, ΔV=${v.vCrRipplePP.toFixed(1)}Vpp`, `${res.losses.pCrEsr.toFixed(3)} W`],
-    ['二次側整流 D / SR', state.rect.name, `VD_max=${v.vDiodeMax.toFixed(0)} V (建議 ≥${Math.ceil(v.vDiodeMax * 1.35 / 10) * 10}V)`, `Irms=${c.iSecRms.toFixed(2)}A, Ipk=${c.iSecPk.toFixed(2)}A, Cd=${state.rect.cd}pF`, `${res.losses.pRectTotal.toFixed(2)} W`],
-    ['輸出電容 Co', `${state.Co_uF.toFixed(0)} µF (ESR=${(state.esrCo * 1000).toFixed(0)}mΩ)`, `Vo=${res.opPoint.vo.toFixed(1)} V`, `Ico_rms=${c.iCoRms.toFixed(2)}A, 漣波≈${v.vOutRipplePP_mV.toFixed(0)}mVpp`, `${res.losses.pCoEsr.toFixed(3)} W`]
+    ['高側開關 S1', params.sw1.name, '—', `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS1Rms.toFixed(2)}A`, `${(res.losses.pS1On + res.losses.pS1Off + res.losses.pS1Cond + res.losses.pDt1).toFixed(2)} W`],
+    ['低側開關 S2', params.sw2.name, '—', `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS2Rms.toFixed(2)}A`, `${(res.losses.pS2On + res.losses.pS2Off + res.losses.pS2Cond + res.losses.pDt2).toFixed(2)} W`],
+    ['激磁電感 Lm', `${params.Lm_uH.toFixed(0)} µH (N=${params.N.toFixed(2)}:1)`, fmtDelta(params.Lm_uH, optS?.Lm_uH, 'µH'), `Ipk=${c.iLmMax.toFixed(2)}A, ΔI=${(c.iLmMax - c.iLmMin).toFixed(2)}A`, `${res.losses.pXfrmTotal.toFixed(2)} W`],
+    ['諧振／漏感 Lr', `${params.Lr_uH.toFixed(1)} µH`, fmtDelta(params.Lr_uH, optS?.Lr_uH, 'µH'), `fr=${res.timing.fr_kHz.toFixed(1)}kHz, Irms=${c.iPriRms.toFixed(2)}A`, '計入變壓器'],
+    ['諧振電容 Cr', `${params.Cr_nF.toFixed(1)} nF`, fmtDelta(params.Cr_nF, optS?.Cr_nF, 'nF'), `Vpk=${v.vCrMax.toFixed(0)}V (Δ${v.vCrRipplePP.toFixed(1)}Vpp), Irms=${c.iPriRms.toFixed(2)}A`, `${res.losses.pCrEsr.toFixed(3)} W`],
+    ['二次側整流 D / SR', params.rect.name, '—', `VD_max=${v.vDiodeMax.toFixed(0)}V, Irms=${c.iSecRms.toFixed(2)}A, Cd=${params.rect.cd}pF`, `${res.losses.pRectTotal.toFixed(2)} W`],
+    ['輸出電容 Co', `${params.Co_uF.toFixed(0)} µF`, fmtDelta(params.Co_uF, optS?.Co_uF, 'µF'), `Ico_rms=${c.iCoRms.toFixed(2)}A, ΔVo≈${v.vOutRipplePP_mV.toFixed(0)}mVpp`, `${res.losses.pCoEsr.toFixed(3)} W`],
+    ['死區時間 td21 / td12', `${params.td21_ns} / ${params.td12_ns} ns`, fmtDelta(params.td21_ns, optS?.td21_ns, 'ns'), `S1=${res.zvs.s1.zvsStatus.toUpperCase()} / S2=${res.zvs.s2.zvsStatus.toUpperCase()}`, `${res.losses.pDtTotal.toFixed(2)} W`]
   ];
 
   $('table-bom-stress').innerHTML = `
     <thead>
       <tr>
-        <th>元件</th><th>設計值 / 選型</th><th>耐壓 / 規格要求</th><th>電流 / 漣波應力</th><th class="num">預估損耗</th>
+        <th>元件項目</th><th>頁面 2 實選值</th><th>與頁面 1 建議值對照</th><th>實測計算電氣應力</th><th class="num">預估損耗</th>
       </tr>
     </thead>
     <tbody>
-      ${rows.map(r => `<tr><td><strong>${r[0]}</strong></td><td class="mono">${r[1]}</td><td class="mono">${r[2]}</td><td class="mono">${r[3]}</td><td class="num">${r[4]}</td></tr>`).join('')}
+      ${rows.map(r => `<tr><td><strong>${r[0]}</strong></td><td class="mono">${r[1]}</td><td>${r[2]}</td><td class="mono">${r[3]}</td><td class="num">${r[4]}</td></tr>`).join('')}
     </tbody>
   `;
 
@@ -682,7 +981,7 @@ function renderBomAndMagneticsTables(res) {
     <tbody>
       <tr>
         <td><strong>${m.coreName}</strong></td>
-        <td class="num">${m.Np} / ${m.Ns}</td>
+        <td class="num">${params.Np} / ${params.Ns}</td>
         <td class="num">${m.bPeak_T.toFixed(3)} T</td>
         <td class="num">${m.deltaB_T.toFixed(3)} T</td>
         <td class="num">${m.airGap_mm.toFixed(2)} mm</td>
@@ -706,29 +1005,17 @@ function focusSidebarSection(secId) {
 // ---------- Export JSON / CSV / Print ----------
 function exportJson() {
   const payload = {
-    tool: 'AHB Flyback Designer',
-    version: '1.0',
+    tool: 'AHB Flyback Designer (2-Page)',
+    version: '2.0',
     exportedAt: new Date().toISOString(),
-    config: {
-      outputMode: state.outputMode,
-      controlMode: state.controlMode,
-      vinMin: state.vinMin, vinNom: state.vinNom, vinMax: state.vinMax,
-      vo: state.vo, io: state.io, pdos: state.pdos,
-      fsNom: state.fsNom, fsMin: state.fsMin, fsMax: state.fsMax,
-      dMaxTarget: state.dMaxTarget, lrLmRatio: state.lrLmRatio, zvsMarginI: state.zvsMarginI,
-      N: state.N, Np: state.Np, Ns: state.Ns,
-      Lm_uH: state.Lm_uH, Lr_uH: state.Lr_uH, Cr_nF: state.Cr_nF, Co_uF: state.Co_uF,
-      coreId: state.coreId, rAcPri: state.rAcPri, rAcSec: state.rAcSec,
-      esrCr: state.esrCr, esrCo: state.esrCo, cStray: state.cStray,
-      td21_ns: state.td21_ns, td12_ns: state.td12_ns,
-      swTech: state.swTech, swPresetId: state.swPresetId, sw1: state.sw1, sw2: state.sw2, tjSwitch: state.tjSwitch,
-      rectType: state.rectType, rectPresetId: state.rectPresetId, rect: state.rect, tjRect: state.tjRect
-    }
+    optObjective: state.optObjective,
+    spec: state.spec,
+    actual: state.actual
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `ahb-design-${Math.round(state.lastResult.opPoint.pOut)}W.json`;
+  a.download = `ahb-design-${Math.round((state.lastResult?.opPoint?.pOut || state.spec.vo * state.spec.io))}W.json`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -738,13 +1025,20 @@ function importJsonFile(file) {
   reader.onload = () => {
     try {
       const parsed = JSON.parse(reader.result);
-      const cfg = parsed.config || parsed;
-      Object.assign(state, cfg);
-      state.opVin = state.vinNom;
-      syncUiFromState();
-      recomputeAndRender();
-    } catch (err) {
-      alert('JSON 格式解析失敗，請確認檔案為本工具匯出之設定檔。');
+      if (parsed.spec && parsed.actual) {
+        state.spec = parsed.spec;
+        state.actual = parsed.actual;
+        state.optObjective = parsed.optObjective || 'efficiency';
+        state.opVin = state.spec.vinNom;
+        syncPage1UiFromState();
+        runPage1Optimization(false);
+        syncPage2UiFromState();
+        recomputePage2();
+      } else {
+        alert('JSON 格式不相容，請使用本工具匯出的設定檔。');
+      }
+    } catch (_) {
+      alert('JSON 格式解析失敗。');
     }
   };
   reader.readAsText(file);
@@ -753,55 +1047,50 @@ function importJsonFile(file) {
 function exportCsvBom() {
   const res = state.lastResult;
   if (!res) return;
+  const a = state.actual;
   const lines = [
-    ['Item', 'Parameter', 'Value', 'Unit'],
+    ['Category', 'Parameter', 'Value', 'Unit'],
     ['Operating Point', 'Vin', res.opPoint.vin.toFixed(1), 'V'],
     ['Operating Point', 'Vo', res.opPoint.vo.toFixed(2), 'V'],
     ['Operating Point', 'Io', res.opPoint.io.toFixed(2), 'A'],
     ['Operating Point', 'fs', res.timing.fs_kHz.toFixed(2), 'kHz'],
     ['Operating Point', 'Duty D', (res.timing.D * 100).toFixed(2), '%'],
-    ['Transformer', 'Turns Ratio N', state.N.toFixed(2), ':1'],
-    ['Transformer', 'Np / Ns', `${state.Np} / ${res.magnetics.Ns}`, 'turns'],
-    ['Transformer', 'Lm', state.Lm_uH.toFixed(1), 'uH'],
-    ['Transformer', 'Lr (Leakage/Resonant)', state.Lr_uH.toFixed(2), 'uH'],
-    ['Transformer', 'Bpeak', res.magnetics.bPeak_T.toFixed(3), 'T'],
-    ['Transformer', 'Air Gap lg', res.magnetics.airGap_mm.toFixed(2), 'mm'],
-    ['Resonant Tank', 'Cr', state.Cr_nF.toFixed(1), 'nF'],
-    ['Resonant Tank', 'VCr_max', res.voltages.vCrMax.toFixed(1), 'V'],
-    ['Resonant Tank', 'Ipri_rms', res.currents.iPriRms.toFixed(2), 'A'],
-    ['Output', 'Co', state.Co_uF.toFixed(0), 'uF'],
-    ['Output', 'VD_max', res.voltages.vDiodeMax.toFixed(1), 'V'],
-    ['Dead Time', 'td21 (S2->S1)', state.td21_ns, 'ns'],
-    ['Dead Time', 'td12 (S1->S2)', state.td12_ns, 'ns'],
-    ['ZVS', 'Ctotal (incl. Cd/N^2)', res.capacitances.cTotal_pF.toFixed(1), 'pF'],
-    ['ZVS', 'S1 Status', res.zvs.s1.zvsStatus, ''],
-    ['ZVS', 'S2 Status', res.zvs.s2.zvsStatus, ''],
-    ['Loss', 'Switching Loss (S1+S2)', res.losses.pSwTotal.toFixed(3), 'W'],
-    ['Loss', 'Conduction Loss (S1+S2)', res.losses.pCondTotal.toFixed(3), 'W'],
-    ['Loss', 'Dead-Time Loss (S1+S2)', res.losses.pDtTotal.toFixed(3), 'W'],
-    ['Loss', 'Gate Drive Loss', res.losses.pGatePri.toFixed(3), 'W'],
-    ['Loss', 'Secondary Rectifier Loss', res.losses.pRectTotal.toFixed(3), 'W'],
-    ['Loss', 'Transformer Cu + Core', res.losses.pXfrmTotal.toFixed(3), 'W'],
-    ['Loss', 'Total Loss', res.losses.pLossTotal.toFixed(3), 'W'],
-    ['Performance', 'Efficiency', res.losses.efficiency.toFixed(2), '%']
+    ['Actual Parts', 'Turns Ratio N (Np:Ns)', `${a.N.toFixed(2)} (${a.Np}:${a.Ns})`, ':1'],
+    ['Actual Parts', 'Lm', a.Lm_uH.toFixed(1), 'uH'],
+    ['Actual Parts', 'Lr', a.Lr_uH.toFixed(2), 'uH'],
+    ['Actual Parts', 'Cr', a.Cr_nF.toFixed(1), 'nF'],
+    ['Actual Parts', 'Co', a.Co_uF.toFixed(0), 'uF'],
+    ['Actual Parts', 'td21 / td12', `${a.td21_ns} / ${a.td12_ns}`, 'ns'],
+    ['Key Voltages', 'Vsw_max (Vds)', res.voltages.vDsMax.toFixed(1), 'V'],
+    ['Key Voltages', 'Vds1_on / Vds2_on', `${res.zvs.s1.vDs1On.toFixed(1)} / ${res.zvs.s2.vDs2On.toFixed(1)}`, 'V'],
+    ['Key Voltages', 'VCr_avg / max / min', `${res.voltages.vCrAvg.toFixed(1)} / ${res.voltages.vCrMax.toFixed(1)} / ${res.voltages.vCrMin.toFixed(1)}`, 'V'],
+    ['Key Voltages', 'VD_max', res.voltages.vDiodeMax.toFixed(1), 'V'],
+    ['Key Voltages', 'Vo Ripple PP', res.voltages.vOutRipplePP_mV.toFixed(1), 'mVpp'],
+    ['Key Currents', 'Ipri_rms (iLr)', res.currents.iPriRms.toFixed(2), 'A'],
+    ['Key Currents', 'Im_max / Im_min', `${res.currents.iLmMax.toFixed(2)} / ${res.currents.iLmMin.toFixed(2)}`, 'A'],
+    ['Key Currents', 'Is1_rms / Is2_rms', `${res.currents.iS1Rms.toFixed(2)} / ${res.currents.iS2Rms.toFixed(2)}`, 'A'],
+    ['Key Currents', 'Isec_rms / Isec_pk', `${res.currents.iSecRms.toFixed(2)} / ${res.currents.iSecPk.toFixed(2)}`, 'A'],
+    ['Key Currents', 'Ico_rms', res.currents.iCoRms.toFixed(2), 'A'],
+    ['Loss & Eff', 'Total Loss', res.losses.pLossTotal.toFixed(3), 'W'],
+    ['Loss & Eff', 'Efficiency', res.losses.efficiency.toFixed(2), '%']
   ];
   const csv = '\uFEFF' + lines.map(r => r.join(',')).join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `ahb-spec-${Math.round(res.opPoint.pOut)}W.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  const aEl = document.createElement('a');
+  aEl.href = URL.createObjectURL(blob);
+  aEl.download = `ahb-actual-verify-${Math.round(res.opPoint.pOut)}W.csv`;
+  aEl.click();
+  URL.revokeObjectURL(aEl.href);
 }
 
 // ---------- Wire Up Event Listeners ----------
 function bindEvents() {
+  // Topbar controls
   $('preset-select').addEventListener('change', (e) => loadPreset(e.target.value));
-  $('btn-auto-design').addEventListener('click', runAutoDesign);
   $('btn-export-json').addEventListener('click', exportJson);
   $('btn-import-json').addEventListener('click', () => $('file-import-json').click());
   $('file-import-json').addEventListener('change', (e) => {
-    if (e.target.files && e.target.files[0]) {
+    if (e.target.files?.[0]) {
       importJsonFile(e.target.files[0]);
       e.target.value = '';
     }
@@ -809,220 +1098,326 @@ function bindEvents() {
   $('btn-print-report').addEventListener('click', () => window.print());
   $('btn-export-csv').addEventListener('click', exportCsvBom);
 
-  // Mode toggles
+  // 2-Page Navigation
+  document.querySelectorAll('.page-nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchPage(btn.dataset.page));
+  });
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash === '#verify') switchPage('page-verify', false);
+    else if (window.location.hash === '#design') switchPage('page-design', false);
+  });
+
+  // Handoff & Restore buttons
+  $('btn-push-optimal').addEventListener('click', () => applyDesignToPage2('optimal', true));
+  $('btn-push-commercial').addEventListener('click', () => applyDesignToPage2('commercial', true));
+  $('p2-btn-load-optimal').addEventListener('click', () => applyDesignToPage2('optimal', false));
+  $('p2-btn-load-commercial').addEventListener('click', () => applyDesignToPage2('commercial', false));
+  $('btn-run-optimize').addEventListener('click', () => runPage1Optimization(false));
+
+  // ---------- PAGE 1 INPUTS ----------
   document.querySelectorAll('[data-output-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
-      state.outputMode = btn.dataset.outputMode;
-      syncUiFromState();
-      recomputeAndRender();
+      state.spec.outputMode = btn.dataset.outputMode;
+      syncPage1UiFromState();
+      runPage1Optimization(false);
     });
   });
+
   document.querySelectorAll('[data-control-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
-      state.controlMode = btn.dataset.controlMode;
-      syncUiFromState();
-      recomputeAndRender();
+      state.spec.controlMode = btn.dataset.controlMode;
+      syncPage1UiFromState();
+      runPage1Optimization(false);
     });
   });
 
-  // Add PDO button
-  $('btn-add-pdo').addEventListener('click', () => {
-    const last = state.pdos[state.pdos.length - 1] || { vo: 20, io: 3 };
+  $('p1-btn-add-pdo').addEventListener('click', () => {
+    const last = state.spec.pdos[state.spec.pdos.length - 1] || { vo: 20, io: 3 };
     const nextVo = Math.min(48, last.vo + 5);
-    state.pdos.push({ label: `${nextVo}V / ${last.io}A`, vo: nextVo, io: last.io });
-    state.activePdoIndex = state.pdos.length - 1;
-    renderPdoEditor();
-    recomputeAndRender();
+    state.spec.pdos.push({ label: `${nextVo}V / ${last.io}A`, vo: nextVo, io: last.io });
+    renderPage1PdoEditor();
+    runPage1Optimization(false);
   });
 
-  // Switch technology toggle & preset select
+  document.querySelectorAll('[data-p1-sw-tech]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.spec.swTech = btn.dataset.p1SwTech;
+      const first = SWITCH_LIBRARY[state.spec.swTech][0];
+      state.spec.swPresetId = first.id;
+      state.spec.sw1 = { ...first };
+      state.spec.sw2 = { ...first };
+      syncPage1UiFromState();
+      runPage1Optimization(false);
+    });
+  });
+
+  $('p1-select-sw').addEventListener('change', (e) => {
+    const sw = findSwitchPreset(e.target.value);
+    state.spec.swPresetId = sw.id;
+    state.spec.sw1 = { ...sw };
+    state.spec.sw2 = { ...sw };
+    runPage1Optimization(false);
+  });
+
+  document.querySelectorAll('[data-p1-rect-type]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.spec.rectType = btn.dataset.p1RectType;
+      const first = RECTIFIER_LIBRARY[state.spec.rectType][0];
+      state.spec.rectPresetId = first.id;
+      state.spec.rect = { ...first };
+      syncPage1UiFromState();
+      runPage1Optimization(false);
+    });
+  });
+
+  $('p1-select-rect').addEventListener('change', (e) => {
+    const r = findRectPreset(state.spec.rectType, e.target.value);
+    state.spec.rectPresetId = r.id;
+    state.spec.rect = { ...r };
+    runPage1Optimization(false);
+  });
+
+  $('p1-select-core').addEventListener('change', (e) => {
+    state.spec.coreId = e.target.value;
+    runPage1Optimization(false);
+  });
+
+  document.querySelectorAll('[data-opt-obj]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.optObjective = btn.dataset.optObj;
+      syncPage1UiFromState();
+      runPage1Optimization(false);
+    });
+  });
+
+  const bindP1Num = (id, setter, min, max) => {
+    $(id).addEventListener('change', (e) => {
+      const val = parseFloat(e.target.value);
+      if (Number.isFinite(val)) {
+        setter(Math.min(max, Math.max(min, val)));
+        runPage1Optimization(false);
+      }
+    });
+  };
+  bindP1Num('p1-vin-min', v => { state.spec.vinMin = v; if (state.spec.vinMin >= state.spec.vinMax) state.spec.vinMax = v + 10; }, 40, 580);
+  bindP1Num('p1-vin-nom', v => { state.spec.vinNom = v; }, 40, 600);
+  bindP1Num('p1-vin-max', v => { state.spec.vinMax = v; if (state.spec.vinMax <= state.spec.vinMin) state.spec.vinMin = v - 10; }, 50, 650);
+  bindP1Num('p1-vo', v => { state.spec.vo = v; }, 3.3, 120);
+  bindP1Num('p1-io', v => { state.spec.io = v; }, 0.2, 40);
+  bindP1Num('p1-fs-nom', v => { state.spec.fsNom = v; }, 30, 450);
+  bindP1Num('p1-fs-min', v => { state.spec.fsMin = v; }, 20, 350);
+  bindP1Num('p1-fs-max', v => { state.spec.fsMax = v; }, 40, 550);
+  bindP1Num('p1-dmax', v => { state.spec.dMaxTarget = v; }, 0.28, 0.58);
+  bindP1Num('p1-lrlm', v => { state.spec.lrLmRatio = v; }, 0.02, 0.20);
+  bindP1Num('p1-ripple', v => { state.spec.voRipplePct = v; }, 0.2, 5.0);
+  bindP1Num('p1-zvs-margin', v => { state.spec.zvsMarginI = v; }, 0.1, 2.5);
+
+  // ---------- PAGE 2 INPUTS (ACTUAL SELECTED PARTS) ----------
+  const bindP2Num = (id, setter, min, max) => {
+    $(id).addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      if (Number.isFinite(val)) {
+        setter(Math.min(max, Math.max(min, val)));
+        recomputePage2();
+      }
+    });
+  };
+
+  // Np / Ns automatically update N = Np / Ns
+  bindP2Num('in-np', v => {
+    state.actual.Np = Math.round(v);
+    state.actual.N = Math.round((state.actual.Np / Math.max(1, state.actual.Ns)) * 100) / 100;
+    $('in-n').value = state.actual.N;
+  }, 4, 150);
+  bindP2Num('in-ns', v => {
+    state.actual.Ns = Math.max(1, Math.round(v));
+    state.actual.N = Math.round((state.actual.Np / state.actual.Ns) * 100) / 100;
+    $('in-n').value = state.actual.N;
+  }, 1, 50);
+  bindP2Num('in-n', v => { state.actual.N = v; }, 1, 25);
+
+  bindP2Num('in-lm', v => { state.actual.Lm_uH = v; }, 15, 3000);
+  bindP2Num('in-lr', v => { state.actual.Lr_uH = v; }, 0.5, 400);
+  bindP2Num('in-cr', v => { state.actual.Cr_nF = v; }, 2, 1500);
+  bindP2Num('in-co', v => { state.actual.Co_uF = v; }, 22, 15000);
+  bindP2Num('in-rac-pri', v => { state.actual.rAcPri = v; }, 0.01, 5);
+  bindP2Num('in-rac-sec', v => { state.actual.rAcSec = v; }, 0.001, 1);
+  bindP2Num('in-esr-cr', v => { state.actual.esrCr = v; }, 0.001, 0.5);
+  bindP2Num('in-esr-co', v => { state.actual.esrCo = v; }, 0.001, 0.5);
+
+  $('select-core').addEventListener('change', (e) => {
+    state.actual.coreId = e.target.value;
+    recomputePage2();
+  });
+
+  // Dead Time Sliders + Paired Numeric Inputs
+  $('range-td21').addEventListener('input', (e) => {
+    state.actual.td21_ns = parseInt(e.target.value, 10);
+    $('num-td21').value = state.actual.td21_ns;
+    recomputePage2();
+  });
+  $('num-td21').addEventListener('input', (e) => {
+    const v = parseInt(e.target.value, 10);
+    if (Number.isFinite(v) && v >= 15 && v <= 600) {
+      state.actual.td21_ns = v;
+      $('range-td21').value = Math.min(500, v);
+      recomputePage2();
+    }
+  });
+  $('range-td12').addEventListener('input', (e) => {
+    state.actual.td12_ns = parseInt(e.target.value, 10);
+    $('num-td12').value = state.actual.td12_ns;
+    recomputePage2();
+  });
+  $('num-td12').addEventListener('input', (e) => {
+    const v = parseInt(e.target.value, 10);
+    if (Number.isFinite(v) && v >= 15 && v <= 450) {
+      state.actual.td12_ns = v;
+      $('range-td12').value = Math.min(350, v);
+      recomputePage2();
+    }
+  });
+
+  $('btn-apply-opt-td').addEventListener('click', () => {
+    const { vo, ioMax } = getActiveVoIo();
+    const io = Math.max(0.05, ioMax * (state.opLoadPct / 100));
+    for (let iter = 0; iter < 2; iter++) {
+      const r = solveOperatingPoint(getVerifyEngineParams(), { vin: state.opVin, vo, io, includeWaveforms: false });
+      if (r.zvs.s1.tdRecommended !== null) state.actual.td21_ns = Math.min(500, Math.max(15, Math.round(r.zvs.s1.tdRecommended * 1e9)));
+      if (r.zvs.s2.tdRecommended !== null) state.actual.td12_ns = Math.min(350, Math.max(15, Math.round(r.zvs.s2.tdRecommended * 1e9)));
+    }
+    syncPage2UiFromState();
+    recomputePage2();
+  });
+
+  // Page 2 Switch & Rectifier inputs
   document.querySelectorAll('[data-sw-tech]').forEach(btn => {
     btn.addEventListener('click', () => {
-      state.swTech = btn.dataset.swTech;
-      const first = SWITCH_LIBRARY[state.swTech][0];
-      state.swPresetId = first.id;
-      state.sw1 = { ...first };
-      state.sw2 = { ...first };
-      syncUiFromState();
-      recomputeAndRender();
+      state.actual.swTech = btn.dataset.swTech;
+      const first = SWITCH_LIBRARY[state.actual.swTech][0];
+      state.actual.swPresetId = first.id;
+      state.actual.sw1 = { ...first };
+      state.actual.sw2 = { ...first };
+      syncPage2UiFromState();
+      recomputePage2();
     });
   });
 
   $('select-sw-preset').addEventListener('change', (e) => {
     const sw = findSwitchPreset(e.target.value);
-    state.swPresetId = sw.id;
-    state.sw1 = { ...sw };
-    state.sw2 = { ...sw };
-    syncUiFromState();
-    recomputeAndRender();
+    state.actual.swPresetId = sw.id;
+    state.actual.sw1 = { ...sw };
+    state.actual.sw2 = { ...sw };
+    syncPage2UiFromState();
+    recomputePage2();
   });
 
-  // Rectifier type toggle & preset select
+  bindP2Num('in-sw-rdson', v => { state.actual.sw1.rdsOn25 = v / 1000; state.actual.sw2.rdsOn25 = v / 1000; }, 5, 3000);
+  bindP2Num('in-sw-cotr', v => { state.actual.sw1.coTr = v; state.actual.sw2.coTr = v; }, 5, 2000);
+  bindP2Num('in-sw-coer', v => { state.actual.sw1.coEr = v; state.actual.sw2.coEr = v; }, 5, 2000);
+  bindP2Num('in-sw-qg', v => { state.actual.sw1.qg = v; state.actual.sw2.qg = v; }, 0.5, 300);
+  bindP2Num('in-sw-tf', v => { state.actual.sw1.tf = v; state.actual.sw2.tf = v; }, 1, 200);
+  bindP2Num('in-sw-vsd', v => { state.actual.sw1.vsd = v; state.actual.sw2.vsd = v; }, 0.3, 7);
+  bindP2Num('in-sw-qrr', v => { state.actual.sw1.qrr = v; state.actual.sw2.qrr = v; }, 0, 3000);
+  bindP2Num('in-sw-tj', v => { state.actual.tjSwitch = v; }, 25, 150);
+  bindP2Num('in-cstray', v => { state.actual.cStray = v; }, 0, 300);
+
   document.querySelectorAll('[data-rect-type]').forEach(btn => {
     btn.addEventListener('click', () => {
-      state.rectType = btn.dataset.rectType;
-      const first = RECTIFIER_LIBRARY[state.rectType][0];
-      state.rectPresetId = first.id;
-      state.rect = { ...first };
-      syncUiFromState();
-      recomputeAndRender();
+      state.actual.rectType = btn.dataset.rectType;
+      const first = RECTIFIER_LIBRARY[state.actual.rectType][0];
+      state.actual.rectPresetId = first.id;
+      state.actual.rect = { ...first };
+      syncPage2UiFromState();
+      recomputePage2();
     });
   });
 
   $('select-rect-preset').addEventListener('change', (e) => {
-    const r = findRectPreset(state.rectType, e.target.value);
-    state.rectPresetId = r.id;
-    state.rect = { ...r };
-    syncUiFromState();
-    recomputeAndRender();
+    const r = findRectPreset(state.actual.rectType, e.target.value);
+    state.actual.rectPresetId = r.id;
+    state.actual.rect = { ...r };
+    syncPage2UiFromState();
+    recomputePage2();
   });
 
-  // Numeric spec & passive input bindings
-  const bindNum = (id, setter, min, max) => {
-    $(id).addEventListener('input', (e) => {
-      const val = parseFloat(e.target.value);
-      if (Number.isFinite(val)) {
-        setter(Math.min(max, Math.max(min, val)));
-        recomputeAndRender();
-      }
+  bindP2Num('in-rect-cd', v => { state.actual.rect.cd = v; }, 10, 8000);
+  bindP2Num('in-rect-vf', v => { state.actual.rect.vf = v; }, 0.2, 3.0);
+  bindP2Num('in-rect-rdson', v => { state.actual.rect.rdsOn25 = v / 1000; }, 0.5, 150);
+
+  // Page 2 Control & Frequency Overrides
+  document.querySelectorAll('[data-p2-control-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.actual.controlMode = btn.dataset.p2ControlMode;
+      syncPage2UiFromState();
+      recomputePage2();
     });
-  };
-
-  bindNum('in-vin-min', v => { state.vinMin = v; if (state.vinMin >= state.vinMax) state.vinMax = state.vinMin + 10; syncOpVinSlider(); }, 40, 580);
-  bindNum('in-vin-nom', v => { state.vinNom = v; state.opVin = v; syncOpVinSlider(); }, 40, 600);
-  bindNum('in-vin-max', v => { state.vinMax = v; if (state.vinMax <= state.vinMin) state.vinMin = state.vinMax - 10; syncOpVinSlider(); }, 50, 650);
-  bindNum('in-vo', v => { state.vo = v; }, 3.3, 120);
-  bindNum('in-io', v => { state.io = v; }, 0.1, 40);
-  bindNum('in-fs-nom', v => { state.fsNom = v; }, 25, 500);
-  bindNum('in-fs-min', v => { state.fsMin = v; }, 20, 400);
-  bindNum('in-fs-max', v => { state.fsMax = v; }, 35, 600);
-  bindNum('in-dmax', v => { state.dMaxTarget = v; }, 0.22, 0.62);
-  bindNum('in-lrlm', v => { state.lrLmRatio = v; }, 0.02, 0.25);
-  bindNum('in-zvs-margin', v => { state.zvsMarginI = v; }, 0.05, 3.0);
-
-  // Switch manual overrides
-  bindNum('in-sw-rdson', v => { state.sw1.rdsOn25 = v / 1000; state.sw2.rdsOn25 = v / 1000; }, 5, 3000);
-  bindNum('in-sw-cotr', v => { state.sw1.coTr = v; state.sw2.coTr = v; }, 5, 2000);
-  bindNum('in-sw-coer', v => { state.sw1.coEr = v; state.sw2.coEr = v; }, 5, 2000);
-  bindNum('in-sw-qg', v => { state.sw1.qg = v; state.sw2.qg = v; }, 0.5, 300);
-  bindNum('in-sw-tf', v => { state.sw1.tf = v; state.sw2.tf = v; }, 1, 200);
-  bindNum('in-sw-vsd', v => { state.sw1.vsd = v; state.sw2.vsd = v; }, 0.3, 7);
-  bindNum('in-sw-qrr', v => { state.sw1.qrr = v; state.sw2.qrr = v; }, 0, 3000);
-  bindNum('in-sw-tj', v => { state.tjSwitch = v; }, 25, 150);
-  bindNum('in-cstray', v => { state.cStray = v; }, 0, 300);
-
-  // Rectifier manual overrides
-  bindNum('in-rect-cd', v => { state.rect.cd = v; }, 10, 8000);
-  bindNum('in-rect-vf', v => { state.rect.vf = v; }, 0.2, 3.0);
-  bindNum('in-rect-rdson', v => { state.rect.rdsOn25 = v / 1000; }, 0.5, 150);
-
-  // Passive & magnetic manual overrides
-  bindNum('in-n', v => { state.N = v; }, 1, 25);
-  bindNum('in-lm', v => { state.Lm_uH = v; }, 15, 3000);
-  bindNum('in-lr', v => { state.Lr_uH = v; }, 0.5, 400);
-  bindNum('in-cr', v => { state.Cr_nF = v; }, 2, 1500);
-  bindNum('in-co', v => { state.Co_uF = v; }, 22, 15000);
-  bindNum('in-np', v => { state.Np = Math.round(v); }, 4, 150);
-  bindNum('in-rac-pri', v => { state.rAcPri = v; }, 0.01, 5);
-  bindNum('in-rac-sec', v => { state.rAcSec = v; }, 0.001, 1);
-  bindNum('in-esr-cr', v => { state.esrCr = v; }, 0.001, 0.5);
-  bindNum('in-esr-co', v => { state.esrCo = v; }, 0.001, 0.5);
-
-  $('select-core').addEventListener('change', (e) => {
-    state.coreId = e.target.value;
-    recomputeAndRender();
   });
+  bindP2Num('p2-fs-nom', v => { state.actual.fsNom = v; }, 25, 500);
+  bindP2Num('p2-fs-min', v => { state.actual.fsMin = v; }, 20, 400);
+  bindP2Num('p2-fs-max', v => { state.actual.fsMax = v; }, 35, 600);
 
-  // Live sliders (dead time & operating point)
-  $('range-td21').addEventListener('input', (e) => {
-    state.td21_ns = parseInt(e.target.value, 10);
-    $('val-td21').textContent = `${state.td21_ns} ns`;
-    recomputeAndRender();
-  });
-  $('range-td12').addEventListener('input', (e) => {
-    state.td12_ns = parseInt(e.target.value, 10);
-    $('val-td12').textContent = `${state.td12_ns} ns`;
-    recomputeAndRender();
-  });
-  $('btn-apply-opt-td').addEventListener('click', () => {
-    if (!state.lastResult) return;
-    const { vo, ioMax } = getActiveVoIo();
-    const io = Math.max(0.05, ioMax * (state.opLoadPct / 100));
-    for (let iter = 0; iter < 2; iter++) {
-      const r = solveOperatingPoint(state, { vin: state.opVin, vo, io, includeWaveforms: false });
-      const s1Rec = r.zvs.s1.tdRecommended;
-      const s2Rec = r.zvs.s2.tdRecommended;
-      if (s1Rec !== null) state.td21_ns = Math.min(500, Math.max(15, Math.round(s1Rec * 1e9)));
-      if (s2Rec !== null) state.td12_ns = Math.min(350, Math.max(15, Math.round(s2Rec * 1e9)));
-    }
-    syncUiFromState();
-    recomputeAndRender();
-  });
-
+  // Page 2 Operating Point Bar
   $('range-op-vin').addEventListener('input', (e) => {
     state.opVin = parseFloat(e.target.value);
     $('val-op-vin').textContent = `${Math.round(state.opVin)} V`;
-    recomputeAndRender();
+    recomputePage2();
   });
   $('range-op-load').addEventListener('input', (e) => {
     state.opLoadPct = parseInt(e.target.value, 10);
     $('val-op-load').textContent = `${state.opLoadPct}%`;
-    recomputeAndRender();
+    recomputePage2();
+  });
+  $('p2-select-pdo').addEventListener('change', (e) => {
+    state.activePdoIndex = parseInt(e.target.value, 10);
+    recomputePage2();
   });
 
-  // Tab navigation
+  // Page 2 Inner Tabs
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       state.activeTab = btn.dataset.tab;
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === state.activeTab));
-      renderVisibleTabCharts();
+      renderPage2VisibleCharts();
     });
   });
 
-  // Interactive oscilloscope cursor on steady-state waveform canvas
+  // Interactive Oscilloscope Hover Cursor
   const wfCanvas = $('canvas-waveforms');
   wfCanvas.addEventListener('mousemove', (e) => {
     const rect = wfCanvas.getBoundingClientRect();
-    const padL = 62;
-    const padR = 62;
+    const padL = 64;
+    const padR = 54;
     const plotW = Math.max(1, rect.width - padL - padR);
     const frac = (e.clientX - rect.left - padL) / plotW;
     state.waveformHoverFrac = Math.max(0, Math.min(1, frac));
-    if (state.lastResult && state.activeTab === 'tab-waveforms') {
+    if (state.lastResult && state.activePage === 'page-verify' && state.activeTab === 'tab-waveforms') {
       drawSteadyStateWaveforms(wfCanvas, state.lastResult, state.waveformHoverFrac);
     }
   });
   wfCanvas.addEventListener('mouseleave', () => {
     state.waveformHoverFrac = null;
-    if (state.lastResult && state.activeTab === 'tab-waveforms') {
+    if (state.lastResult && state.activePage === 'page-verify' && state.activeTab === 'tab-waveforms') {
       drawSteadyStateWaveforms(wfCanvas, state.lastResult, null);
     }
   });
 
-  // Responsive redraw on window resize
   let resizeTimer;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(renderVisibleTabCharts, 100);
+    resizeTimer = setTimeout(renderPage2VisibleCharts, 100);
   });
-}
-
-function syncOpVinSlider() {
-  const rVin = $('range-op-vin');
-  rVin.min = state.vinMin;
-  rVin.max = state.vinMax;
-  state.opVin = Math.min(state.vinMax, Math.max(state.vinMin, state.opVin));
-  rVin.value = state.opVin;
-  $('val-op-vin').textContent = `${Math.round(state.opVin)} V`;
 }
 
 // ---------- Boot ----------
 function init() {
-  populatePresetSelect();
-  populateCoreSelect();
+  populateStaticDropdowns();
   bindEvents();
   loadPreset('pd65_gan');
+  if (window.location.hash === '#verify') {
+    switchPage('page-verify', false);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', init);

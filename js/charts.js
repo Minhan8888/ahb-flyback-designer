@@ -350,10 +350,14 @@ export function drawDeadTimeZoomChart(canvas, result, params) {
 }
 
 /**
- * 3. Synchronized 3-Channel Steady-State Oscilloscope Waveforms (Interactive Cursor)
+ * 3. Synchronized 4-Channel 1-Cycle Steady-State Oscilloscope Waveforms (Interactive Cursor)
+ *    CH1: Vsw (Vds2) & Vds1 with S1/S2 & Dead-Time bands
+ *    CH2: Primary Current iLr & Magnetizing Current iLm (highlighting Im_max, Im_min)
+ *    CH3: Secondary Rectifier Current iSec (ZCS verification)
+ *    CH4: Resonant Capacitor Voltage VCr (VCr_max, VCr_avg, VCr_min)
  */
 export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
-  const { ctx, width, height } = setupHiDPI(canvas, 450);
+  const { ctx, width, height } = setupHiDPI(canvas, 560);
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
@@ -362,46 +366,59 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
   if (!wf || !wf.t || wf.t.length < 2) return;
 
   const Ts_us = result.timing.Ts_us;
-  const padL = 62;
-  const padR = 62;
+  const padL = 64;
+  const padR = 54;
   const plotW = width - padL - padR;
 
   const panels = [
-    { top: 28, h: 112, title: 'CH1: 切換節點電壓 Vsw (Vds2) 與開關驅動區間', unitL: 'V' },
-    { top: 168, h: 116, title: 'CH2: 一次側諧振電流 iLr 與激磁電流 iLm', unitL: 'A' },
-    { top: 312, h: 112, title: 'CH3: 二次側整流電流 iSec (左) 與諧振電容電壓 VCr (右)', unitL: 'A', unitR: 'V' }
+    { top: 30,  h: 104, title: 'CH1: 切換節點電壓 Vsw (Vds2，實線) 與高側 Vds1 (虛線)' },
+    { top: 162, h: 112, title: 'CH2: 一次側諧振電流 iLr (實線) 與激磁電流 iLm (虛線)' },
+    { top: 302, h: 100, title: 'CH3: 二次側整流電流 iSec (檢查 ZCS 歸零關斷)' },
+    { top: 430, h: 98,  title: 'CH4: 諧振／隔直電容電壓 VCr(t)' }
   ];
 
   const xScale = (tSec) => padL + ((tSec * 1e6) / Ts_us) * plotW;
 
-  // Dead-time & S1/S2 intervals for background shading
   const t1 = result.timing.ton1_us;
   const t2 = t1 + result.timing.td12_ns / 1e3;
   const t3 = t2 + result.timing.ton2_us;
 
   const shadeIntervals = (top, h) => {
-    // S1 ON light blue tint
     ctx.fillStyle = 'rgba(29, 78, 216, 0.035)';
     ctx.fillRect(padL, top, (t1 / Ts_us) * plotW, h);
-    // Dead-time bands amber tint
     ctx.fillStyle = 'rgba(217, 119, 6, 0.16)';
     ctx.fillRect(padL + (t1 / Ts_us) * plotW, top, Math.max(2, ((t2 - t1) / Ts_us) * plotW), h);
     ctx.fillRect(padL + (t3 / Ts_us) * plotW, top, Math.max(2, ((Ts_us - t3) / Ts_us) * plotW), h);
   };
 
-  // --- Panel 1: Vsw ---
+  // --- CH1: Vsw & Vds1 ---
   {
     const p = panels[0];
     shadeIntervals(p.top, p.h);
     const vMax = result.opPoint.vin * 1.12;
     const yV = (v) => p.top + p.h - (v / vMax) * p.h;
 
-    for (let j = 0; j <= 4; j++) {
+    for (let j = 1; j <= 3; j++) {
       const y = p.top + (j / 4) * p.h;
       drawGridLine(ctx, padL, y, padL + plotW, y, '#E2E8F0', [3, 3]);
     }
 
-    // Vsw
+    // Vds1 (dashed indigo/slate)
+    ctx.save();
+    ctx.strokeStyle = '#6366F1';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    wf.t.forEach((t, i) => {
+      const x = xScale(t);
+      const y = yV(wf.vDs1[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // Vsw (Vds2, solid blue)
     ctx.strokeStyle = '#1D4ED8';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
@@ -413,7 +430,7 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     });
     ctx.stroke();
 
-    // Labels for S1 ON / S2 ON cleanly centered vertically away from Vin/0V traces
+    // Centered S1 ON / S2 ON pills
     ctx.font = `600 10px ${FONT_SANS}`;
     const s1Lbl = `S1 ON (${t1.toFixed(2)}µs)`;
     const s2Lbl = `S2 ON (${result.timing.ton2_us.toFixed(2)}µs)`;
@@ -421,7 +438,7 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     const s2Cx = padL + ((t2 + 0.5 * result.timing.ton2_us) / Ts_us) * plotW;
     const midY = p.top + p.h * 0.54;
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     const w1Lbl = ctx.measureText(s1Lbl).width + 8;
     const w2Lbl = ctx.measureText(s2Lbl).width + 8;
     ctx.fillRect(s1Cx - w1Lbl / 2, midY - 11, w1Lbl, 15);
@@ -431,7 +448,6 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     ctx.fillStyle = '#0F766E';
     ctx.fillText(s2Lbl, s2Cx, midY);
 
-    // Axis text
     ctx.fillStyle = '#0F172A';
     ctx.font = `600 11px ${FONT_SANS}`;
     ctx.textAlign = 'left';
@@ -441,13 +457,13 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     ctx.fillStyle = '#1D4ED8';
     ctx.textAlign = 'right';
     ctx.fillText(`${Math.round(result.opPoint.vin)}V`, padL - 6, yV(result.opPoint.vin) + 3);
-    ctx.fillText('0V', padL - 6, p.top + p.h + 3);
+    ctx.fillText('0V', padL - 6, p.top + p.h + 2);
 
     ctx.strokeStyle = '#CBD5E1';
     ctx.strokeRect(padL, p.top, plotW, p.h);
   }
 
-  // --- Panel 2: iLr and iLm ---
+  // --- CH2: iLr & iLm ---
   {
     const p = panels[1];
     shadeIntervals(p.top, p.h);
@@ -490,17 +506,13 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     ctx.textAlign = 'left';
     ctx.fillText(p.title, padL, p.top - 8);
 
-    // Mini legend
-    ctx.font = `600 10px ${FONT_SANS}`;
-    ctx.fillStyle = '#1D4ED8';
+    ctx.font = `600 10px ${FONT_MONO}`;
     ctx.textAlign = 'right';
-    ctx.fillText('— iLr (一次側總電流)', padL + plotW - 125, p.top - 8);
     ctx.fillStyle = '#059669';
-    ctx.fillText('--- iLm (激磁電流)', padL + plotW, p.top - 8);
+    ctx.fillText(`Im_max: +${result.currents.iLmMax.toFixed(2)}A | Im_min: ${result.currents.iLmMin.toFixed(2)}A`, padL + plotW, p.top - 8);
 
     ctx.font = `500 10px ${FONT_MONO}`;
     ctx.fillStyle = '#334155';
-    ctx.textAlign = 'right';
     ctx.fillText(`+${iPeak.toFixed(1)}A`, padL - 6, p.top + 10);
     ctx.fillText('0A', padL - 6, p.top + p.h / 2 + 3);
     ctx.fillText(`-${iPeak.toFixed(1)}A`, padL - 6, p.top + p.h - 2);
@@ -509,25 +521,19 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     ctx.strokeRect(padL, p.top, plotW, p.h);
   }
 
-  // --- Panel 3: iSec (left) & vCr (right) ---
+  // --- CH3: iSec ---
   {
     const p = panels[2];
     shadeIntervals(p.top, p.h);
     const iSecMax = Math.max(result.currents.iSecPk * 1.18, 1.0);
-    const vCrPad = Math.max(12, result.voltages.vCrRipplePP * 0.35);
-    const vCrLo = Math.max(0, result.voltages.vCrMin - vCrPad);
-    const vCrHi = result.voltages.vCrMax + vCrPad;
-
     const ySec = (val) => p.top + p.h - (val / iSecMax) * p.h;
-    const yVCr = (val) => p.top + p.h - ((val - vCrLo) / Math.max(1, vCrHi - vCrLo)) * p.h;
 
     for (let j = 1; j <= 3; j++) {
       const y = p.top + (j / 4) * p.h;
       drawGridLine(ctx, padL, y, padL + plotW, y, '#E2E8F0', [3, 3]);
     }
 
-    // iSec filled area + line
-    ctx.fillStyle = 'rgba(13, 148, 136, 0.14)';
+    ctx.fillStyle = 'rgba(13, 148, 136, 0.16)';
     ctx.beginPath();
     ctx.moveTo(xScale(wf.t[0]), ySec(0));
     wf.t.forEach((t, i) => ctx.lineTo(xScale(t), ySec(wf.iSec[i])));
@@ -546,9 +552,47 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     });
     ctx.stroke();
 
-    // vCr line
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(p.title, padL, p.top - 8);
+
+    ctx.font = `600 10px ${FONT_MONO}`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = result.timing.secReachedZcs ? '#059669' : '#D97706';
+    ctx.fillText(
+      `Ipk: ${result.currents.iSecPk.toFixed(2)}A | Irms: ${result.currents.iSecRms.toFixed(2)}A | ${result.timing.secReachedZcs ? '● ZCS' : '▲ 非 ZCS'}`,
+      padL + plotW,
+      p.top - 8
+    );
+
+    ctx.font = `500 10px ${FONT_MONO}`;
+    ctx.fillStyle = '#0D9488';
+    ctx.fillText(`${iSecMax.toFixed(1)}A`, padL - 6, p.top + 10);
+    ctx.fillText('0A', padL - 6, p.top + p.h + 2);
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeRect(padL, p.top, plotW, p.h);
+  }
+
+  // --- CH4: VCr ---
+  {
+    const p = panels[3];
+    shadeIntervals(p.top, p.h);
+    const vCrPad = Math.max(10, result.voltages.vCrRipplePP * 0.28);
+    const vCrLo = Math.max(0, result.voltages.vCrMin - vCrPad);
+    const vCrHi = result.voltages.vCrMax + vCrPad;
+    const yVCr = (val) => p.top + p.h - ((val - vCrLo) / Math.max(1, vCrHi - vCrLo)) * p.h;
+
+    for (let j = 1; j <= 3; j++) {
+      const y = p.top + (j / 4) * p.h;
+      drawGridLine(ctx, padL, y, padL + plotW, y, '#E2E8F0', [3, 3]);
+    }
+    // Average VCr dashed guide
+    drawGridLine(ctx, padL, yVCr(result.voltages.vCrAvg), padL + plotW, yVCr(result.voltages.vCrAvg), '#F59E0B', [4, 4]);
+
     ctx.strokeStyle = '#D97706';
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     wf.t.forEach((t, i) => {
       const x = xScale(t);
@@ -563,18 +607,21 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     ctx.textAlign = 'left';
     ctx.fillText(p.title, padL, p.top - 8);
 
-    ctx.font = `500 10px ${FONT_MONO}`;
-    ctx.fillStyle = '#0D9488';
+    ctx.font = `600 10px ${FONT_MONO}`;
     ctx.textAlign = 'right';
-    ctx.fillText(`${iSecMax.toFixed(1)}A`, padL - 6, p.top + 10);
-    ctx.fillText('0A', padL - 6, p.top + p.h + 2);
+    ctx.fillStyle = '#B45309';
+    ctx.fillText(
+      `Avg: ${result.voltages.vCrAvg.toFixed(1)}V | Max: ${result.voltages.vCrMax.toFixed(1)}V | Min: ${result.voltages.vCrMin.toFixed(1)}V (Δ${result.voltages.vCrRipplePP.toFixed(1)}Vpp)`,
+      padL + plotW,
+      p.top - 8
+    );
 
+    ctx.font = `500 10px ${FONT_MONO}`;
     ctx.fillStyle = '#D97706';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${vCrHi.toFixed(0)}V`, padL + plotW + 6, p.top + 10);
-    ctx.fillText(`${vCrLo.toFixed(0)}V`, padL + plotW + 6, p.top + p.h + 2);
+    ctx.fillText(`${vCrHi.toFixed(0)}V`, padL - 6, p.top + 10);
+    ctx.fillText(`${vCrLo.toFixed(0)}V`, padL - 6, p.top + p.h + 2);
 
-    // X-axis time ticks
+    // X-axis time ticks (0 -> Ts)
     ctx.fillStyle = '#475569';
     ctx.textAlign = 'center';
     for (let j = 0; j <= 5; j++) {
@@ -596,19 +643,19 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
       idx = i;
     }
 
-    drawGridLine(ctx, cx, panels[0].top, cx, panels[2].top + panels[2].h, '#0F172A', [3, 3]);
+    drawGridLine(ctx, cx, panels[0].top, cx, panels[3].top + panels[3].h, '#0F172A', [3, 3]);
 
-    const label = `t=${(wf.t[idx] * 1e6).toFixed(2)}µs | Vsw=${wf.vSw[idx].toFixed(0)}V | iLr=${wf.iLr[idx].toFixed(2)}A | iLm=${wf.iLm[idx].toFixed(2)}A | iSec=${wf.iSec[idx].toFixed(2)}A | VCr=${wf.vCr[idx].toFixed(1)}V`;
+    const label = `t=${(wf.t[idx] * 1e6).toFixed(2)}µs | Vsw=${wf.vSw[idx].toFixed(0)}V | Vds1=${wf.vDs1[idx].toFixed(0)}V | iLr=${wf.iLr[idx].toFixed(2)}A | iLm=${wf.iLm[idx].toFixed(2)}A | iSec=${wf.iSec[idx].toFixed(2)}A | VCr=${wf.vCr[idx].toFixed(1)}V`;
     ctx.font = `600 10.5px ${FONT_MONO}`;
     const tw = ctx.measureText(label).width + 16;
     const bx = Math.max(padL, Math.min(padL + plotW - tw, cx - tw / 2));
     ctx.fillStyle = '#0F172A';
     ctx.beginPath();
-    ctx.roundRect(bx, 2, tw, 20, 4);
+    ctx.roundRect(bx, 3, tw, 20, 4);
     ctx.fill();
     ctx.fillStyle = '#F8FAFC';
     ctx.textAlign = 'left';
-    ctx.fillText(label, bx + 8, 15.5);
+    ctx.fillText(label, bx + 8, 16.5);
   }
 }
 
