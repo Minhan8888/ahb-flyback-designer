@@ -90,9 +90,9 @@ for (const [key, preset] of Object.entries(DESIGN_PRESETS)) {
 
   // Check ZVS matrix and efficiency curves
   const mat = computeZvsMatrix(params, params.vo, params.io);
-  assert(mat.rows.length === 5 && mat.rows[0].cells.length === 5, `[${key}] 5x5 ZVS matrix generated`);
+  assert(mat.rows.length === 5 && mat.rows[0].cells.length >= 5, `[${key}] 5xN ZVS matrix generated`);
   const effCurves = sweepLoadEfficiency(params, params.vo, params.io);
-  assert(effCurves.length === 3 && effCurves[0].points.length === 10, `[${key}] 3x10 efficiency curves generated`);
+  assert(effCurves.length === 3 && effCurves[0].points.length >= 10, `[${key}] 3xN efficiency curves generated`);
 
   // Check Page 1 Multi-Point Spec Optimizer & Commercial E12 snapping
   const opt = optimizeDesignFromSpec(spec, 'efficiency');

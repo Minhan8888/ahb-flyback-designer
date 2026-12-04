@@ -74,7 +74,7 @@
               <div class="field">
                 <label>控制模式 (Control Scheme)</label>
                 <div class="seg-control" role="group" aria-label="控制模式切換">
-                  <button type="button" class="seg-btn active" data-control-mode="variable_freq">變頻諧振 ZVS</button>
+                  <button type="button" class="seg-btn active" data-control-mode="variable_freq">CrM 變頻 + 輕載/低壓 DCM</button>
                   <button type="button" class="seg-btn" data-control-mode="fixed_freq">固定頻率 PWM</button>
                 </div>
               </div>
@@ -119,28 +119,30 @@
                   <input id="p1-fs-nom" type="number" step="5" min="30" max="400" />
                 </div>
                 <div class="field">
-                  <label for="p1-fs-min">fs_min <span class="unit">kHz</span></label>
+                  <label for="p1-fs-min">CrM fs_min <span class="unit">kHz</span></label>
                   <input id="p1-fs-min" type="number" step="5" min="25" max="350" />
                 </div>
                 <div class="field">
-                  <label for="p1-fs-max">fs_max <span class="unit">kHz</span></label>
+                  <label for="p1-fs-max">CrM fs_max <span class="unit">kHz</span></label>
                   <input id="p1-fs-max" type="number" step="5" min="40" max="500" />
                 </div>
               </div>
-              <div class="mini-note">
-                <strong>頻率用途：</strong><code>基準 fs</code> 用於在額定滿載計算 <strong>Lm / Lr / Cr / Co</strong>（定頻模式即全程固定頻率）；變頻模式中 <code>fs_min ~ fs_max</code> 限制跨電壓／輕載／低壓 PDO 的變頻操作範圍（防音頻與磁芯飽和、控管高頻損耗）。
-              </div>
 
-              <div class="field-grid-2">
+              <div class="field-grid-3">
                 <div class="field">
-                  <label for="p1-ripple-mv">輸出漣波目標 ΔVo <span class="unit">mVpp</span></label>
+                  <label for="p1-peak-load">Peak Load <span class="unit">%</span></label>
+                  <input id="p1-peak-load" type="number" step="5" min="100" max="250" />
+                </div>
+                <div class="field">
+                  <label for="p1-ripple-mv">漣波目標 ΔVo <span class="unit">mVpp</span></label>
                   <input id="p1-ripple-mv" type="number" step="10" min="10" max="2000" />
                 </div>
                 <div class="field">
-                  <label for="p1-zvs-margin">基準 ZVS 裕度 <span class="unit">A</span></label>
+                  <label for="p1-zvs-margin">ZVS 裕度 <span class="unit">A</span></label>
                   <input id="p1-zvs-margin" type="number" step="0.05" min="0.1" max="2.0" />
                 </div>
               </div>
+              <div id="p1-peak-summary" class="mini-note" style="padding:6px 10px;"></div>
 
               <div class="field">
                 <label>低壓輸出並聯諧振電容 Cr_aux（提高低壓效率）</label>
@@ -159,24 +161,17 @@
                   <input id="p1-craux-ron" type="number" step="5" min="1" max="500" />
                 </div>
               </div>
-
-              <div class="mini-note">
-                不預先限定 <strong>Dmax</strong> 與 <strong>Lr/Lm</strong>：演算法將依據下方 <strong>SR 耐壓上限</strong>、<strong>功率開關參數</strong>、<strong>變壓器規格</strong> 與 ZVS/ZCS 條件自動最佳化。
-              </div>
             </div>
           </details>
 
-          <!-- 1B. Unified Power Switch, Secondary Rectifier & Custom Transformer Core -->
+          <!-- 1B. Direct Parameter Entry: Primary Switches, Secondary Rectifier & Custom Transformer Core -->
           <details id="p1-sec-devices" class="param-section" open>
             <summary>
               <span>2. 功率開關、整流器與變壓器規格</span>
               <span class="sec-tag">SW · SR · CORE</span>
             </summary>
             <div class="param-body">
-              <div class="field">
-                <label for="p1-select-sw">主開關參考模板（載入後可自行修改下方參數）</label>
-                <select id="p1-select-sw"></select>
-              </div>
+              <div style="font-size:11.5px; font-weight:700; color:#334155; letter-spacing:0.02em;">主功率開關 S1 / S2 參數（直接輸入）</div>
 
               <div class="field-grid-3">
                 <div class="field">
@@ -238,16 +233,12 @@
                 </div>
               </div>
 
-              <div class="field">
-                <label>二次側整流型態（SR MOSFET / Diode）</label>
+              <div class="field" style="margin-top:4px; padding-top:8px; border-top:1px dashed #E2E8F0;">
+                <label>二次側整流參數（直接輸入 · SR MOSFET / Diode）</label>
                 <div class="seg-control" role="group" aria-label="頁面1整流型態切換">
                   <button type="button" class="seg-btn" data-p1-rect-type="diode">二極體 (Diode)</button>
                   <button type="button" class="seg-btn active" data-p1-rect-type="sr">同步整流 (SR MOS)</button>
                 </div>
-              </div>
-              <div class="field">
-                <label for="p1-select-rect">二次側參考模板（載入後可修改耐壓與 Cds_sr）</label>
-                <select id="p1-select-rect"></select>
               </div>
 
               <div class="field-grid-3">
@@ -265,7 +256,37 @@
                 </div>
               </div>
 
-              <div class="field">
+              <div id="p1-sr-params-row" class="field-grid-3">
+                <div class="field">
+                  <label for="p1-sr-rdson">SR Rds(on) <span class="unit">mΩ</span></label>
+                  <input id="p1-sr-rdson" type="number" step="0.5" min="0.5" max="150" />
+                </div>
+                <div class="field">
+                  <label for="p1-sr-qg">SR Qg <span class="unit">nC</span></label>
+                  <input id="p1-sr-qg" type="number" step="1" min="1" max="200" />
+                </div>
+                <div class="field">
+                  <label for="p1-sr-tj">接面 Tj <span class="unit">°C</span></label>
+                  <input id="p1-sr-tj" type="number" step="5" min="25" max="150" />
+                </div>
+              </div>
+
+              <div id="p1-diode-params-row" class="field-grid-3" style="display:none;">
+                <div class="field">
+                  <label for="p1-rect-vf">順向壓降 Vf <span class="unit">V</span></label>
+                  <input id="p1-rect-vf" type="number" step="0.05" min="0.2" max="2.5" />
+                </div>
+                <div class="field">
+                  <label for="p1-rect-rd">動態電阻 Rd <span class="unit">mΩ</span></label>
+                  <input id="p1-rect-rd" type="number" step="1" min="0" max="200" />
+                </div>
+                <div class="field">
+                  <label for="p1-rect-qrr">二極體 Qrr <span class="unit">nC</span></label>
+                  <input id="p1-rect-qrr" type="number" step="5" min="0" max="1000" />
+                </div>
+              </div>
+
+              <div class="field" style="margin-top:4px; padding-top:8px; border-top:1px dashed #E2E8F0;">
                 <label for="p1-select-core">變壓器磁芯快速模板（可直接自訂下方幾何與繞阻）</label>
                 <select id="p1-select-core"></select>
               </div>
@@ -393,8 +414,8 @@
           <!-- Full-Line Verification Summary Table (Vin_min / Vin_nom / Vin_max) -->
           <div class="panel-card">
             <div class="block-head">
-              <h2>全輸入電壓範圍驗證總覽（Vin_min / Vin_nom / Vin_max）</h2>
-              <span class="block-desc">確認最佳化參數於最低壓、額定與最高壓皆維持穩定調節、ZVS 與磁密安全</span>
+              <h2>全輸入電壓與峰值負載驗證總覽（Vin_min / Vin_nom / Vin_max / Peak Load）</h2>
+              <span class="block-desc">確認最佳化參數於最低壓、額定、最高壓及 Peak Load 下皆維持 CrM 頻率合規、ZVS 與磁芯防飽和</span>
             </div>
             <div class="table-wrap">
               <table class="eng-table" id="p1-table-line-check"></table>
@@ -582,18 +603,13 @@
             </div>
           </details>
 
-          <!-- 2C. Actual Primary Switches S1 / S2 (Unified Model — All Parameters Editable!) -->
+          <!-- 2C. Actual Primary Switches S1 / S2 (Direct Parameter Input) -->
           <details id="sec-switches" class="param-section">
             <summary>
-              <span>3. 實選主功率開關 S1 / S2（完整自訂參數）</span>
+              <span>3. 實選主功率開關 S1 / S2（直接輸入參數）</span>
               <span class="sec-tag">Rds, Cds, Qg, Vgs</span>
             </summary>
             <div class="param-body">
-              <div class="field">
-                <label for="select-sw-preset">快速載入開關參考模板（載入後可任意自訂）</label>
-                <select id="select-sw-preset"></select>
-              </div>
-
               <div class="field-grid-3">
                 <div class="field">
                   <label for="in-sw-rdson">Rds(on)25° <span class="unit">mΩ</span></label>
@@ -656,10 +672,10 @@
             </div>
           </details>
 
-          <!-- 2D. Actual Secondary Rectifier -->
+          <!-- 2D. Actual Secondary Rectifier (Direct Parameter Input) -->
           <details id="sec-rect" class="param-section">
             <summary>
-              <span>4. 實選二次側整流器（SR MOS / D 與 Cds_sr）</span>
+              <span>4. 實選二次側整流器（直接輸入參數）</span>
               <span class="sec-tag">Vds_sr, Cds_sr</span>
             </summary>
             <div class="param-body">
@@ -668,27 +684,7 @@
                 <button type="button" class="seg-btn active" data-rect-type="sr">同步整流 (SR MOS)</button>
               </div>
 
-              <div class="field">
-                <label for="select-rect-preset">快速套用整流料號模板</label>
-                <select id="select-rect-preset"></select>
-              </div>
-
-              <div class="field-grid-2">
-                <div class="field">
-                  <label for="in-rect-cd"><span id="p2-lbl-cdssr">Cds_sr</span> <span class="unit">pF</span></label>
-                  <input id="in-rect-cd" type="number" step="20" min="10" max="8000" />
-                </div>
-                <div class="field" id="wrap-rect-vf">
-                  <label for="in-rect-vf">正向壓降 Vf <span class="unit">V</span></label>
-                  <input id="in-rect-vf" type="number" step="0.05" min="0.2" max="2.5" />
-                </div>
-                <div class="field" id="wrap-rect-rdson" style="display:none;">
-                  <label for="in-rect-rdson">SR Rds(on) <span class="unit">mΩ</span></label>
-                  <input id="in-rect-rdson" type="number" step="0.5" min="0.5" max="100" />
-                </div>
-              </div>
-
-              <div class="field-grid-2">
+              <div class="field-grid-3">
                 <div class="field">
                   <label for="in-rect-vrated"><span id="p2-lbl-vrated">SR 耐壓</span> <span class="unit">V</span></label>
                   <input id="in-rect-vrated" type="number" step="5" min="30" max="600" />
@@ -696,6 +692,40 @@
                 <div class="field">
                   <label for="in-rect-derate">耐壓降額 <span class="unit">%</span></label>
                   <input id="in-rect-derate" type="number" step="5" min="50" max="95" />
+                </div>
+                <div class="field">
+                  <label for="in-rect-cd"><span id="p2-lbl-cdssr">Cds_sr</span> <span class="unit">pF</span></label>
+                  <input id="in-rect-cd" type="number" step="20" min="10" max="8000" />
+                </div>
+              </div>
+
+              <div id="p2-sr-params-row" class="field-grid-3">
+                <div class="field">
+                  <label for="in-rect-rdson">SR Rds(on) <span class="unit">mΩ</span></label>
+                  <input id="in-rect-rdson" type="number" step="0.5" min="0.5" max="150" />
+                </div>
+                <div class="field">
+                  <label for="in-rect-qg">SR Qg <span class="unit">nC</span></label>
+                  <input id="in-rect-qg" type="number" step="1" min="1" max="200" />
+                </div>
+                <div class="field">
+                  <label for="in-rect-tj">接面 Tj <span class="unit">°C</span></label>
+                  <input id="in-rect-tj" type="number" step="5" min="25" max="150" />
+                </div>
+              </div>
+
+              <div id="p2-diode-params-row" class="field-grid-3" style="display:none;">
+                <div class="field">
+                  <label for="in-rect-vf">正向壓降 Vf <span class="unit">V</span></label>
+                  <input id="in-rect-vf" type="number" step="0.05" min="0.2" max="2.5" />
+                </div>
+                <div class="field">
+                  <label for="in-rect-rd">動態電阻 Rd <span class="unit">mΩ</span></label>
+                  <input id="in-rect-rd" type="number" step="1" min="0" max="200" />
+                </div>
+                <div class="field">
+                  <label for="in-rect-qrr">二極體 Qrr <span class="unit">nC</span></label>
+                  <input id="in-rect-qrr" type="number" step="5" min="0" max="1000" />
                 </div>
               </div>
 
@@ -707,13 +737,13 @@
           <details id="sec-spec" class="param-section">
             <summary>
               <span>5. 實際切換頻率與控制測試條件</span>
-              <span class="sec-tag">fs, CTRL</span>
+              <span class="sec-tag">CrM / DCM</span>
             </summary>
             <div class="param-body">
               <div class="field">
                 <label>實際控制模式</label>
                 <div class="seg-control" role="group" aria-label="頁面2控制模式切換">
-                  <button type="button" class="seg-btn active" data-p2-control-mode="variable_freq">變頻諧振 ZVS</button>
+                  <button type="button" class="seg-btn active" data-p2-control-mode="variable_freq">CrM 變頻 + 輕載/低壓 DCM</button>
                   <button type="button" class="seg-btn" data-p2-control-mode="fixed_freq">固定頻率 PWM</button>
                 </div>
               </div>
@@ -723,11 +753,11 @@
                   <input id="p2-fs-nom" type="number" step="5" min="25" max="500" />
                 </div>
                 <div class="field">
-                  <label for="p2-fs-min">fs_min <span class="unit">kHz</span></label>
+                  <label for="p2-fs-min">CrM fs_min <span class="unit">kHz</span></label>
                   <input id="p2-fs-min" type="number" step="5" min="20" max="400" />
                 </div>
                 <div class="field">
-                  <label for="p2-fs-max">fs_max <span class="unit">kHz</span></label>
+                  <label for="p2-fs-max">CrM fs_max <span class="unit">kHz</span></label>
                   <input id="p2-fs-max" type="number" step="5" min="35" max="600" />
                 </div>
               </div>
@@ -746,8 +776,10 @@
             </div>
             <div class="op-slider-group">
               <label for="range-op-load">測試負載比例</label>
-              <input id="range-op-load" type="range" min="10" max="100" step="5" value="100" />
+              <input id="range-op-load" type="range" min="10" max="120" step="5" value="100" />
               <span id="val-op-load" class="op-val">100%</span>
+              <button type="button" id="p2-btn-load-100" class="btn btn-sm" style="height:24px; padding:0 7px; font-size:11px;">100%</button>
+              <button type="button" id="p2-btn-load-peak" class="btn btn-sm" style="height:24px; padding:0 7px; font-size:11px; color:#B45309; border-color:#F59E0B;">Peak</button>
             </div>
             <div id="p2-pdo-select-wrap" style="display:flex; align-items:center; gap:6px;">
               <label for="p2-select-pdo" style="font-size:12px; font-weight:700; color:#334155;">PDO</label>
@@ -774,8 +806,11 @@
               <span id="kpi-s2-sub" class="kpi-sub">Vds2_on = -- V</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">實際工作頻率 fs / 責任週期 D</span>
-              <span id="kpi-fs" class="kpi-value">-- kHz</span>
+              <span class="kpi-label">工作模式 / 切換頻率 fs</span>
+              <div style="display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;">
+                <span id="kpi-fs" class="kpi-value">-- kHz</span>
+                <span id="kpi-op-mode"></span>
+              </div>
               <span id="kpi-duty" class="kpi-sub">D = --% · fr = -- kHz</span>
             </div>
           </div>

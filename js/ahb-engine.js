@@ -166,15 +166,22 @@ export function synthesizeDesign(spec) {
   const coMin_F = (ioAtVoMax * dMax) / (fsNom * (dVoTarget * 0.65));
   const Co_uF = Math.max(100, Math.ceil((coMin_F * 1e6 * 1.5) / 100) * 100);
 
-  // 6. Transformer core turns (Np, Ns) using custom or preset core parameters
+  // 6. Transformer core turns (Np, Ns) using custom or preset core parameters — safe up to Peak Load!
   const core = resolveCore(spec);
-  const iLmPkEst = iLmAvgMax + (vroMax * (1 - dMinVinMax)) / (2 * Lm * fsNom);
-  const bMaxDesign = Math.min(0.28, core.bSat * 0.72);
+  const peakMult = Math.max(1.0, (spec.peakLoadPct || 100) / 100);
+  const iLmPkNomEst = iLmAvgMax + (vroMax * (1 - dMinVinMax)) / (2 * Lm * fsNom);
+  const fsPeakEst = Math.max((spec.fsMin || 45) * 1e3, fsNom / Math.sqrt(peakMult));
+  const iLmPkPeakEst = iLmAvgMax * peakMult + (vroMax * (1 - dNom)) / (2 * Lm * fsPeakEst);
+  const bNomLimit = Math.min(0.28, core.bSat * 0.72);
+  const bPeakLimit = Math.min(0.34, core.bSat * 0.85);
   const aeM2 = core.ae * 1e-6;
-  const nsMin = Math.max(2, Math.ceil((Lm * iLmPkEst) / (bMaxDesign * aeM2 * N)));
+  const nsMinNom = Math.ceil((Lm * iLmPkNomEst) / (bNomLimit * aeM2 * N));
+  const nsMinPeak = Math.ceil((Lm * iLmPkPeakEst) / (bPeakLimit * aeM2 * N));
+  const nsMin = Math.max(2, nsMinNom, nsMinPeak);
   const Np = Math.max(8, Math.round(nsMin * N));
   const Ns = Math.max(2, Math.round(Np / N));
   const actualN = Math.round((Np / Ns) * 100) / 100;
+  const iLmPkEst = iLmPkNomEst;
 
   // 7. Initial dead times refined by exact operating point solver
   const iNegEst = Math.max(0.35, (vroMax * (1 - dNom)) / (2 * Lm * fsNom) - iLmAvgMax);
@@ -1125,26 +1132,127 @@ function solveSteadyState3D(baseParams, ioTarget) {
   return bestGlobal;
 }
 
-function computeVariableFreqFs(params, vin, vo, io, vfEff, caps) {
-  const { N, Lm, Lr, Cr, fsMin, fsMax, kRes, zvsMarginI } = params;
+function getSpecVoMax(params) {
+  let voMax = params.vo || 20;
+  if (params.outputMode === 'multi' && Array.isArray(params.pdos) && params.pdos.length > 0) {
+    for (const p of params.pdos) {
+      if (p.vo > voMax) voMax = p.vo;
+    }
+  }
+  return voMax;
+}
+
+/**
+ * Commercial AHB Conduction Mode & Frequency Controller:
+ *  - Heavy / Nominal / Peak load -> CrM (Critical Conduction Mode):
+ *      Switching frequency varies strictly within the CrM band [fsMin, fsMax].
+ *  - Light load (natural CrM frequency > fsMax) -> DCM (Light-Load Frequency Foldback):
+ *      Active switching pulse runs at the CrM->DCM boundary (fsMax, ioCrit), followed by
+ *      a zero-current DCM idle interval tDcmIdle > 0 so effective fs folds back below fsMax.
+ *  - Low output voltage (vo <= 0.58 * voMax & natural CrM frequency < fsMin) -> Low-Vo DCM:
+ *      Leaves CrM lower bound fsMin and runs in low-Vo DCM (down to 25 kHz anti-audible floor).
+ */
+function determineConductionModeAndTiming(params, vin, vo, io, vfEff, caps) {
+  const { N, Lm, Lr, fsMin, fsMax, fsNom, zvsMarginI } = params;
+  const fsNomHz = (fsNom || 120) * 1e3;
+
+  if (params.controlMode !== 'variable_freq') {
+    const Ts = 1 / fsNomHz;
+    return {
+      fs: fsNomHz,
+      Ts,
+      fsAct: fsNomHz,
+      TsAct: Ts,
+      tDcmIdle: 0,
+      etaAct: 1,
+      ioActive: io,
+      opMode: 'FIXED',
+      modeReason: '定頻 PWM',
+      hitFsMinInCrm: false
+    };
+  }
+
+  const fsMinHz = Math.max(20e3, (fsMin || 60) * 1e3);
+  const fsMaxHz = Math.max(fsMinHz + 5e3, (fsMax || 240) * 1e3);
+  const voMax = getSpecVoMax(params);
+  const isLowVo = vo <= voMax * 0.58;
+
   const vro = N * (vo + vfEff);
   const dEst = Math.min(0.72, Math.max(0.03, (vro * (1 + Lr / Lm)) / vin));
-
-  const targetAngle = (1.45 * Math.PI) / (kRes || 0.92);
-  const ton2Res = targetAngle * Math.sqrt(Lr * Cr);
-  const fsResTarget = (1 - dEst) / Math.max(250e-9, ton2Res);
-
   const Ltot = Lm + Lr;
   const zZvs = Math.sqrt(Ltot / Math.max(1e-12, caps.cTotalTr));
   const vCrEst = Math.min(vin * 0.78, vro * 0.85);
   const vTerm = Math.max(0, vin * (vin - 2 * vCrEst));
   const iZvsReq = Math.sqrt(vTerm) / zZvs;
-  const iNegTarget = iZvsReq + Math.max(0.15, (zvsMarginI || 0.35) * 0.85);
-  const deltaIReq = 2 * (io / N + iNegTarget);
-  const fsZvsTrack = (vro * (1 - dEst)) / Math.max(1e-9, Lm * deltaIReq);
 
-  const fsDesired = Math.min(fsZvsTrack, fsResTarget * 1.45);
-  return Math.min(fsMax * 1e3, Math.max(fsMin * 1e3, fsDesired));
+  // Rated current reference for smooth CrM negative-current adaptation
+  let ioNomRef = params.io || 3.0;
+  if (params.outputMode === 'multi' && Array.isArray(params.pdos) && params.pdos.length > 0) {
+    const matched = params.pdos.find(p => Math.abs(p.vo - vo) < 0.25);
+    if (matched) ioNomRef = matched.io;
+  }
+  const loadScale = Math.min(1.0, io / Math.max(0.4, ioNomRef));
+  const iNegTarget = iZvsReq + Math.max(0.08, (zvsMarginI || 0.35) * (0.20 + 0.70 * loadScale));
+  const deltaIReq = 2 * (io / N + iNegTarget);
+  const fsCrmNatural = (vro * (1 - dEst)) / Math.max(1e-9, Lm * deltaIReq);
+
+  // Case 1: Light load exceeds CrM fs_max -> Transition into DCM (Frequency Foldback with idle tDcmIdle > 0)
+  if (fsCrmNatural > fsMaxHz) {
+    const TsAct = 1 / fsMaxHz;
+    const iNegBound = iZvsReq + Math.max(0.08, (zvsMarginI || 0.35) * 0.35);
+    const ioCritRaw = N * ((vro * (1 - dEst)) / Math.max(1e-9, 2 * Lm * fsMaxHz) - iNegBound);
+    const ioCrit = Math.max(io * 1.06, Math.max(0.18, ioCritRaw));
+    const etaAct = Math.max(0.05, Math.min(0.96, io / ioCrit));
+    const Ts = TsAct / etaAct;
+    const fs = 1 / Ts;
+    return {
+      fs,
+      Ts,
+      fsAct: fsMaxHz,
+      TsAct,
+      tDcmIdle: Math.max(0, Ts - TsAct),
+      etaAct,
+      ioActive: io / etaAct,
+      opMode: 'DCM',
+      modeReason: isLowVo ? '低壓輕載 DCM' : '輕載 DCM 折返',
+      hitFsMinInCrm: false
+    };
+  }
+
+  // Case 2: Low output voltage falls below CrM fs_min -> Transition into Low-Vo DCM (outside CrM band)
+  if (isLowVo && fsCrmNatural < fsMinHz) {
+    const fsLowDcm = Math.max(25e3, fsCrmNatural);
+    const Ts = 1 / fsLowDcm;
+    return {
+      fs: fsLowDcm,
+      Ts,
+      fsAct: fsLowDcm,
+      TsAct: Ts,
+      tDcmIdle: 0,
+      etaAct: 1,
+      ioActive: io,
+      opMode: 'DCM',
+      modeReason: '低壓 DCM',
+      hitFsMinInCrm: false
+    };
+  }
+
+  // Case 3: Heavy / Nominal / Peak load -> CrM strictly clamped within [fs_min, fs_max]
+  const hitFsMinInCrm = fsCrmNatural < fsMinHz;
+  const fsCrm = Math.max(fsMinHz, Math.min(fsMaxHz, fsCrmNatural));
+  const Ts = 1 / fsCrm;
+  return {
+    fs: fsCrm,
+    Ts,
+    fsAct: fsCrm,
+    TsAct: Ts,
+    tDcmIdle: 0,
+    etaAct: 1,
+    ioActive: io,
+    opMode: 'CrM',
+    modeReason: hitFsMinInCrm ? 'CrM (達 fs_min 下限)' : 'CrM 變頻',
+    hitFsMinInCrm
+  };
 }
 
 function computeSnubbedTurnOffEnergy(iOff, vin, tf, cHb) {
@@ -1164,6 +1272,7 @@ function computeSnubbedTurnOffEnergy(iOff, vin, tf, cHb) {
 
 /**
  * Full Operating Point Solver including:
+ *  - Commercial CrM (variable frequency strictly in [fs_min, fs_max]) + Light-Load / Low-Vo DCM
  *  - Exact 5-state coupled post-S1-off transient (Cds_sr discharge & instantaneous iLr drop!)
  *  - Exact Lr - (Cds_sr / N^2) parasitic resonance on Vds_sr(t), iLr(t), peak SR voltage overshoot, and ringing losses
  */
@@ -1198,22 +1307,26 @@ export function solveOperatingPoint(params, opPoint = {}) {
 
   const caps = computeEffectiveCapacitances(params);
 
-  let fs;
-  if (params.controlMode === 'variable_freq') {
-    fs = computeVariableFreqFs({ ...params, Lm, Lr, Cr }, vin, vo, io, vfEff, caps);
-  } else {
-    fs = params.fsNom * 1e3;
-  }
-  const Ts = 1 / fs;
+  const modeInfo = determineConductionModeAndTiming({ ...params, Lm, Lr, Cr }, vin, vo, io, vfEff, caps);
+  const { fs, Ts, fsAct, TsAct, tDcmIdle, etaAct, ioActive, hitFsMinInCrm } = modeInfo;
+  let { opMode, modeReason } = modeInfo;
 
   const baseCycleParams = {
-    vin, vro, Lm, Lr, Cr, N, Ts, td12, td21,
+    vin, vro, Lm, Lr, Cr, N, Ts: TsAct, td12, td21,
     cHbTr: caps.cHbTr,
     cdReflected: caps.cdReflected
   };
-  const solved = solveSteadyState3D(baseCycleParams, io);
-  const { I0, Vc0, D, res } = solved;
+  const solved = solveSteadyState3D(baseCycleParams, ioActive);
+  const { I0, Vc0, D: DAct, res } = solved;
   const { ton1, ton2, tExtraS2, tDip, tauStart, tc } = res;
+  const D = ton1 / Ts;
+
+  // Low-Vo secondary DCM detection: if Vo is low and secondary finishes well before S2 OFF
+  const voMax = getSpecVoMax(params);
+  if (opMode === 'CrM' && tDcmIdle === 0 && vo <= voMax * 0.58 && res.secReachedZcs && (tauStart + tc) / Math.max(1e-9, ton2) < 0.72) {
+    opMode = 'DCM';
+    modeReason = '低壓 DCM';
+  }
 
   // --- Detailed Dead-Time Simulations ---
   const secStillOnAtTd21 = res.secConducted && !res.secReachedZcs && (res.I3_m - res.I3_r > 1e-4);
@@ -1480,6 +1593,22 @@ export function solveOperatingPoint(params, opPoint = {}) {
     pushPt(ton1 + td12 + ton2 + tLocal, vSw, iLr, iLm, 0, res.Vc3, vDsSr, 0, 0);
   }
 
+  // Segment 5 (Light-Load DCM Idle Interval): both S1 & S2 OFF, iLr = iLm = iSec = 0, Vsw settles to VCr
+  if (tDcmIdle > 1e-10) {
+    const nDcm = 28;
+    const vStartDcm = Math.min(vin, Math.max(0, dt21Sim.vSwAtTd));
+    const vSettle = Math.min(vin, Math.max(0, Vc0));
+    const dV = vStartDcm - vSettle;
+    const wDcm = 1 / Math.sqrt(Ltot * Math.max(1e-12, caps.cTotalTr));
+    for (let i = 1; i <= nDcm; i++) {
+      const u = (i / nDcm) * tDcmIdle;
+      const damp = Math.exp(-u / Math.max(150e-9, tDcmIdle * 0.14));
+      const vSw = Math.min(vin, Math.max(0, vSettle + dV * damp * Math.cos(wDcm * u)));
+      const vDsSr = Math.max(0, vo + ((vSw - vSettle) * kM) / N);
+      pushPt(TsAct + u, vSw, 0, 0, 0, vSettle, vDsSr, 0, 0);
+    }
+  }
+
   // --- Expanded-Context Dead-Time Zoom Traces ---
   // 1) td(S2->S1): from left of (iLr = iLm) ZCS point through td21 to past S1 turn-on
   // 2) td(S1->S2): with generous pre-S1-OFF and post-S2-ON margins showing Cds_sr current drop
@@ -1672,8 +1801,15 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const iCoRms = Math.sqrt(Math.max(0, iSecRms * iSecRms - iSecAvg * iSecAvg));
 
   // --- Complete Loss Model (Unified Power Switch — driven strictly by user inputs!) ---
+  // In Light-Load DCM (tDcmIdle > 0), Vsw settles near Vc0 before next S1 turn-on (valley switching, iLr=0)
+  const inIdleDcm = tDcmIdle > 1e-10;
   let pS1On = 0;
-  if (dt21Sim.vDs1On > 1.5) {
+  if (inIdleDcm) {
+    const vValley = Math.max(0, vin - Vc0);
+    dt21Sim.vDs1On = vValley;
+    dt21Sim.zvsStatus = vValley < vin * 0.15 ? 'full' : 'partial';
+    pS1On = (0.5 * caps.cTotalEr * vValley * vValley) * fs;
+  } else if (dt21Sim.vDs1On > 1.5) {
     const eCoss1 = 0.5 * caps.cTotalEr * dt21Sim.vDs1On * dt21Sim.vDs1On;
     const eOverlap1 = 0.5 * dt21Sim.vDs1On * Math.abs(dt21Sim.iLrAtTd) * ((params.sw1.tonSw || 8) * 1e-9);
     const eQrr1 = ((params.sw2.qrr || 0) > 0 && dt21Sim.vDs1On > vin * 0.25 && dt21Sim.iLrAtTd > 0)
@@ -1698,7 +1834,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const pS1Cond = iS1Rms * iS1Rms * rds1Hot;
   const pS2Cond = iS2Rms * iS2Rms * rds2Hot;
 
-  const pDt1 = dt21Sim.dtCondEnergy * fs;
+  const pDt1 = inIdleDcm ? 0 : (dt21Sim.dtCondEnergy * fs);
   const pDt2 = dt12Sim.dtCondEnergy * fs;
 
   const pGatePri = (params.sw1.qg * 1e-9 * params.sw1.vgs + params.sw2.qg * 1e-9 * params.sw2.vgs) * fs;
@@ -1711,9 +1847,9 @@ export function solveOperatingPoint(params, opPoint = {}) {
   let pRectGate = 0;
   if (params.rect.type === 'sr') {
     pRectCond = iSecRms * iSecRms * rdsSrHot;
-    pRectGate = (params.rect.qg * 1e-9) * params.rect.vgs * fs;
+    pRectGate = (params.rect.qg * 1e-9) * (params.rect.vgs || 10) * fs;
     const tSrDt = (params.rect.srDeadTime || 25) * 1e-9;
-    pRectSw += params.rect.vf * (iSecPk * 0.20) * tSrDt * fs;
+    pRectSw += (params.rect.vf || 0.75) * (iSecPk * 0.20) * tSrDt * fs;
     if (!res.secReachedZcs) {
       const iSecEnd = Math.max(0, N * (res.I3_m - res.I3_r));
       pRectSw += 0.5 * vDiodePeak * iSecEnd * 15e-9 * fs;
@@ -1721,7 +1857,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
   } else {
     pRectCond = params.rect.vf * io + iSecRms * iSecRms * (params.rect.rd || 0);
     if (!res.secReachedZcs) {
-      pRectSw += (params.rect.qrr * 1e-9) * vDiodePeak * fs;
+      pRectSw += ((params.rect.qrr || 0) * 1e-9) * vDiodePeak * fs;
     }
   }
   const pRectTotal = pRectCond + pRectSw + pRectGate;
@@ -1734,8 +1870,8 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const deltaB = (Lm * Math.max(0, iLmMax - iLmMin)) / (np * aeM2);
   const bPeak = (Lm * Math.max(Math.abs(iLmMax), Math.abs(iLmMin))) / (np * aeM2);
   const st = FERRITE_STEINMETZ.pc95;
-  const pvCore = st.kc * Math.pow(fs, st.alpha) * Math.pow(Math.max(1e-4, deltaB / 2), st.beta);
-  const pXfrmCore = pvCore * veM3;
+  const pvCore = st.kc * Math.pow(fsAct, st.alpha) * Math.pow(Math.max(1e-4, deltaB / 2), st.beta);
+  const pXfrmCore = pvCore * veM3 * etaAct;
   const airGap_mm = ((MU0 * np * np * aeM2) / Lm) * 1e3;
 
   // Resonant capacitor ESR + switched parallel Cr_aux branch loss (current splits by C ratio)
@@ -1768,7 +1904,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const iZvs1MinReq = Math.sqrt(vReqTerm) / Math.sqrt(lEffZvs1 / Math.max(1e-12, cEffZvs1));
   const iZvs1Actual = Math.max(0, -res.I3_r);
 
-  const vOutRippleCap = (io * D) / (fs * Co);
+  const vOutRippleCap = (io * (1 - etaAct * (1 - DAct))) / (fs * Co);
   const vOutRippleEsr = iSecPk * params.esrCo;
   const vOutRipplePP = Math.sqrt(vOutRippleCap * vOutRippleCap + vOutRippleEsr * vOutRippleEsr);
 
@@ -1791,18 +1927,26 @@ export function solveOperatingPoint(params, opPoint = {}) {
       iCrAuxRms
     },
     timing: {
+      opMode,
+      modeReason,
       fs_kHz: fs / 1e3,
+      fsAct_kHz: fsAct / 1e3,
       Ts_us: Ts * 1e6,
+      tAct_us: TsAct * 1e6,
+      tDcm_us: tDcmIdle * 1e6,
+      etaAct,
       fr_kHz: (1 / (2 * Math.PI * Math.sqrt(Lr * Cr))) / 1e3,
       fRing_MHz,
       D,
+      DAct,
       ton1_us: ton1 * 1e6,
       ton2_us: ton2 * 1e6,
       tauStart_us: tauStart * 1e6,
       tauZcs_us: (tauStart + tc) * 1e6,
       secReachedZcs: res.secReachedZcs,
       td12_ns: params.td12_ns,
-      td21_ns: params.td21_ns
+      td21_ns: params.td21_ns,
+      hitFsMinInCrm
     },
     currents: {
       iS1Rms,
@@ -1983,7 +2127,12 @@ export function sweepDeadTime21(params, baseResult, minNs = 15, maxNs = 420, poi
 }
 
 export function sweepLoadEfficiency(params, vo, ioMax) {
+  const peakPct = Math.max(100, Math.round(params.peakLoadPct || 100));
   const loadPcts = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+  if (peakPct > 100) {
+    if (peakPct >= 140) loadPcts.push(Math.round((100 + peakPct) / 2));
+    loadPcts.push(peakPct);
+  }
   const vins = [
     { key: 'min', label: `Vin_min (${params.vinMin}V)`, vin: params.vinMin },
     { key: 'nom', label: `Vin_nom (${params.vinNom}V)`, vin: params.vinNom },
@@ -2001,6 +2150,7 @@ export function sweepLoadEfficiency(params, vo, ioMax) {
         efficiency: r.losses.efficiency,
         pLoss: r.losses.pLossTotal,
         fs_kHz: r.timing.fs_kHz,
+        opMode: r.timing.opMode,
         s1Zvs: r.zvs.s1.zvsStatus,
         s2Zvs: r.zvs.s2.zvsStatus
       };
@@ -2010,7 +2160,8 @@ export function sweepLoadEfficiency(params, vo, ioMax) {
 }
 
 export function computeZvsMatrix(params, vo, ioMax) {
-  const loadPcts = [10, 25, 50, 75, 100];
+  const peakPct = Math.max(100, Math.round(params.peakLoadPct || 100));
+  const loadPcts = peakPct > 100 ? [10, 25, 50, 75, 100, peakPct] : [10, 25, 50, 75, 100];
   const nVin = 5;
   const vinList = [];
   for (let i = 0; i < nVin; i++) {
@@ -2024,6 +2175,9 @@ export function computeZvsMatrix(params, vo, ioMax) {
       return {
         vin,
         pct,
+        isPeak: pct > 100,
+        opMode: r.timing.opMode,
+        tDcm_us: r.timing.tDcm_us,
         s1Status: r.zvs.s1.zvsStatus,
         s2Status: r.zvs.s2.zvsStatus,
         vDs1On: r.zvs.s1.vDs1On,
@@ -2048,6 +2202,9 @@ export function evaluateAllPdos(params, vin) {
       vo: pdo.vo,
       io: pdo.io,
       pOut: pdo.vo * pdo.io,
+      opMode: r.timing.opMode,
+      modeReason: r.timing.modeReason,
+      tDcm_us: r.timing.tDcm_us,
       fs_kHz: r.timing.fs_kHz,
       D: r.timing.D,
       crAuxActive: r.crAux.active,
@@ -2094,7 +2251,8 @@ export function snapToStandardValue(val, series = 'E12') {
  *
  * Does NOT require pre-constraining Dmax or Lr/Lm!
  * Automatically optimizes:
- *  - Turns ratio N, Lm, Lr, Cr, Co, td21/td12 from SR voltage rating, Cds1/2, Cds_sr, and mV ripple spec
+ *  - Turns ratio N, Lm, Lr, Cr, Co, td21/td12 from SR voltage rating, Cds1/2, Cds_sr, mV ripple, and Peak Load spec
+ *  - Verifies Peak Load (Vin_min) anti-saturation & CrM fs_min margin
  *  - Optional switched parallel capacitor Cr_aux for maximizing low-Vo efficiency
  */
 export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
@@ -2108,6 +2266,10 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     voMax = best.vo;
     ioAtVoMax = best.io;
   }
+
+  const peakLoadPct = Math.max(100, Math.round(spec.peakLoadPct || 100));
+  const ioPeak = ioAtVoMax * (peakLoadPct / 100);
+  const pPeak = voMax * ioPeak;
 
   const rectVMaxRated = spec.rectVMaxRated || spec.rect.vMax || 100;
   const rectDeratingPct = spec.rectDeratingPct || 80;
@@ -2156,6 +2318,7 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
               lrLmRatio: lrLmCand,
               zvsMarginI: zCand,
               kRes,
+              peakLoadPct,
               rectVMaxRated,
               rectDeratingPct
             };
@@ -2188,6 +2351,14 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
             if (rNom.magnetics.saturated || rMax.magnetics.saturated) score -= 30;
             if (rNom.voltages.vCrRipplePP > spec.vinNom * 0.35) score -= 4;
             if (rMax.srCheck.overshootV > vSrAllowed * 0.18) score -= 4;
+
+            // Peak Load anti-saturation & CrM frequency floor check (at worst-case Vin_min)
+            if (peakLoadPct > 100) {
+              const rPk = solveOperatingPoint(fullParams, { vin: spec.vinMin, vo: voMax, io: ioPeak, includeWaveforms: false });
+              if (rPk.magnetics.saturated) score -= 28;
+              if (rPk.timing.hitFsMinInCrm) score -= 6;
+              if (!rPk.srCheck.passed) score -= 12;
+            }
 
             if (objective === 'zvs_margin') {
               score += Math.min(9, rMax.zvs.s1EnergyMarginRatio * 1.6);
@@ -2293,6 +2464,14 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
   }
 
   const rMin = solveOperatingPoint(win.fullParams, { vin: spec.vinMin, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+  const rPeak = solveOperatingPoint(win.fullParams, { vin: spec.vinMin, vo: voMax, io: ioPeak, includeWaveforms: false });
+  const peakEval = {
+    peakLoadPct,
+    voMax,
+    ioPeak,
+    pPeak,
+    rPeak
+  };
 
   // Commercial snapped parts (realistic off-the-shelf E12 / standard values)
   const commLm_uH = Math.max(20, Math.round(win.synth.Lm_uH / 10) * 10);
@@ -2325,13 +2504,14 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     voMax,
     ioAtVoMax,
     lowVoEval,
+    peakEval,
     srConstraint: {
       vRated: rectVMaxRated,
       deratingPct: rectDeratingPct,
       vAllowed: vSrAllowed,
-      vPeakMax: win.rMax.srCheck.vPeak,
-      met: win.rMax.srCheck.passed,
-      minRecommendedRatedV: Math.ceil((win.rMax.srCheck.vPeak / (rectDeratingPct / 100)) / 10) * 10
+      vPeakMax: Math.max(win.rMax.srCheck.vPeak, rPeak.srCheck.vPeak),
+      met: win.rMax.srCheck.passed && rPeak.srCheck.passed,
+      minRecommendedRatedV: Math.ceil((Math.max(win.rMax.srCheck.vPeak, rPeak.srCheck.vPeak) / (rectDeratingPct / 100)) / 10) * 10
     },
     tunedTargets: {
       fsNom: win.candSpec.fsNom,
@@ -2344,7 +2524,8 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
       synth: win.synth,
       rMin,
       rNom: win.rNom,
-      rMax: win.rMax
+      rMax: win.rMax,
+      rPeak
     },
     commercial: {
       synth: commercialSynth,

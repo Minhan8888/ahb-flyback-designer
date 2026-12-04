@@ -31,3 +31,8 @@
 ```bash
 node tests/verify-physics.mjs
 ```
+
+## 更新
+- 功率開關與 SR MOSFET 改為直接輸入參數(無零件下拉選單)
+- 控制方式:CrM 變頻(僅限 fs_min~fs_max);輕載或低 Vo 進入 DCM
+- 新增 Peak Load 輸入條件(磁飽和、驗證表、Page 2 滑桿與效率曲線)

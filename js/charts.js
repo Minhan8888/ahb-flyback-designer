@@ -636,6 +636,24 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     });
     ctx.stroke();
 
+    // Highlight DCM Idle zones (both Cycle 1 & Cycle 2) when tDcm_us > 0.05
+    const tDcmUs = result.timing.tDcm_us || 0;
+    const tActUs = result.timing.tAct_us || TsUs;
+    if (tDcmUs > 0.05) {
+      for (const cycOff of [0, TsUs]) {
+        const xStart = xScale(cycOff + tActUs);
+        const xEnd = xScale(cycOff + TsUs);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
+        ctx.fillRect(xStart, p.top, Math.max(0, xEnd - xStart), p.h);
+        if (xEnd - xStart > 44) {
+          ctx.font = `600 9px ${FONT_SANS}`;
+          ctx.fillStyle = '#B45309';
+          ctx.textAlign = 'center';
+          ctx.fillText(`DCM 閒置 (${tDcmUs.toFixed(1)}µs)`, (xStart + xEnd) / 2, p.top + p.h * 0.54);
+        }
+      }
+    }
+
     // Cycle 1 / Cycle 2 subtle markers + S1/S2 labels in Cycle 1
     ctx.font = `600 9.5px ${FONT_SANS}`;
     const midY = p.top + p.h * 0.54;
@@ -648,11 +666,13 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     ctx.fillRect(s1Cx - w1Lbl / 2, midY - 10, w1Lbl, 14);
-    ctx.fillRect(s2Cx - w2Lbl / 2, midY - 10, w2Lbl, 14);
+    if (tDcmUs <= 0.05 || (s2Cx + w2Lbl / 2) < xScale(tActUs) - 2) {
+      ctx.fillRect(s2Cx - w2Lbl / 2, midY - 10, w2Lbl, 14);
+      ctx.fillStyle = '#0F766E';
+      ctx.fillText(s2Lbl, s2Cx, midY);
+    }
     ctx.fillStyle = '#1D4ED8';
     ctx.fillText(s1Lbl, s1Cx, midY);
-    ctx.fillStyle = '#0F766E';
-    ctx.fillText(s2Lbl, s2Cx, midY);
 
     ctx.font = `600 9.5px ${FONT_MONO}`;
     const cycY = p.top + 27;
@@ -1015,7 +1035,8 @@ export function drawEfficiencyCurves(canvas, curves) {
   const minEff = Math.max(50, Math.floor((Math.min(...allEffs) - 2) / 2) * 2);
   const maxEff = Math.min(100, Math.ceil((Math.max(...allEffs) + 1) / 2) * 2);
 
-  const xScale = (pct) => pad.left + ((pct - 10) / 90) * plotW;
+  const maxPct = Math.max(100, ...curves.flatMap(c => c.points.map(p => p.pct)));
+  const xScale = (pct) => pad.left + ((pct - 10) / Math.max(90, maxPct - 10)) * plotW;
   const yScale = (eff) => pad.top + plotH - ((eff - minEff) / Math.max(2, maxEff - minEff)) * plotH;
 
   // Grid
@@ -1030,18 +1051,22 @@ export function drawEfficiencyCurves(canvas, curves) {
     ctx.fillText(`${val.toFixed(1)}%`, pad.left - 8, y + 3.5);
   }
 
-  for (let pct = 10; pct <= 100; pct += 10) {
+  const xTicks = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+  if (maxPct > 100) xTicks.push(maxPct);
+  for (const pct of xTicks) {
     const x = xScale(pct);
-    drawGridLine(ctx, x, pad.top, x, pad.top + plotH, '#F1F5F9');
-    ctx.fillStyle = '#475569';
+    const isPeakTick = pct > 100;
+    const isRatedDivider = maxPct > 100 && pct === 100;
+    drawGridLine(ctx, x, pad.top, x, pad.top + plotH, isRatedDivider ? '#CBD5E1' : '#F1F5F9', isRatedDivider ? [4, 3] : []);
+    ctx.fillStyle = isPeakTick ? '#D97706' : '#475569';
     ctx.textAlign = 'center';
-    ctx.fillText(`${pct}%`, x, pad.top + plotH + 17);
+    ctx.fillText(isPeakTick ? `Peak ${pct}%` : `${pct}%`, x, pad.top + plotH + 17);
   }
 
   ctx.font = `600 11px ${FONT_SANS}`;
   ctx.fillStyle = '#334155';
   ctx.textAlign = 'center';
-  ctx.fillText('負載比例 Load [%]', pad.left + plotW / 2, height - 6);
+  ctx.fillText(maxPct > 100 ? `負載比例 Load [%]（含 Peak Load ${maxPct}%）` : '負載比例 Load [%]', pad.left + plotW / 2, height - 6);
 
   const palette = {
     min: '#0D9488',

@@ -90,8 +90,9 @@ function buildTooltipData(params, result) {
   return {
     vin: {
       title: '輸入母線 Vin',
-      badge: `${result.opPoint.vin.toFixed(0)} V`,
+      badge: `${result.opPoint.vin.toFixed(0)} V · ${t.opMode || 'CrM'}`,
       rows: [
+        ['操作模式', `${t.modeReason || t.opMode || 'CrM'}${t.tDcm_us > 0.05 ? ` (DCM 閒置 ${t.tDcm_us.toFixed(2)} µs)` : ''}`],
         ['輸入功率 Pin', `${l.pIn.toFixed(2)} W`],
         ['輸出功率 Po', `${result.opPoint.pOut.toFixed(2)} W`],
         ['預估效率 η', `${l.efficiency.toFixed(2)} %`],
@@ -270,10 +271,12 @@ export function renderAhbSchematic(container, params, result, onSectionFocus) {
       <circle cx="36" cy="304" r="3.4" fill="#FFFFFF" stroke="#0F172A" stroke-width="2"/>
       <text x="36" y="100" text-anchor="middle" class="svg-polarity">+</text>
       <text x="36" y="280" text-anchor="middle" class="svg-polarity">−</text>
-      <text x="48" y="166" text-anchor="middle" class="svg-title">Vin</text>
-      <text x="48" y="186" text-anchor="middle" class="svg-val-blue">${vinStr}</text>
-      <text x="48" y="204" text-anchor="middle" class="svg-micro">${result.timing.fs_kHz.toFixed(1)} kHz</text>
-      <text x="48" y="218" text-anchor="middle" class="svg-micro">D ${(result.timing.D * 100).toFixed(1)}%</text>
+      <text x="48" y="160" text-anchor="middle" class="svg-title">Vin</text>
+      <text x="48" y="180" text-anchor="middle" class="svg-val-blue">${vinStr}</text>
+      <text x="48" y="198" text-anchor="middle" class="svg-micro">${result.timing.fs_kHz.toFixed(1)} kHz</text>
+      <text x="48" y="212" text-anchor="middle" class="svg-micro">D ${(result.timing.D * 100).toFixed(1)}%</text>
+      <rect x="26" y="220" width="44" height="16" rx="4" fill="${result.timing.opMode === 'DCM' ? '#FEF3C7' : '#DBEAFE'}" stroke="${result.timing.opMode === 'DCM' ? '#D97706' : '#2563EB'}" stroke-width="0.9"/>
+      <text x="48" y="231.5" text-anchor="middle" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace" fill="${result.timing.opMode === 'DCM' ? '#B45309' : '#1D4ED8'}">${result.timing.opMode || 'CrM'}</text>
     </g>
 
     <!-- ================= HIGH-SIDE SWITCH S1 (Centered at y = 124) ================= -->

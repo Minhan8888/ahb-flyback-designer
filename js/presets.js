@@ -219,8 +219,9 @@ export const DESIGN_PRESETS = {
     ],
     activePdoIndex: 3,
     fsNom: 130,      // kHz
-    fsMin: 65,       // kHz
-    fsMax: 240,      // kHz
+    fsMin: 65,       // kHz (CrM lower bound)
+    fsMax: 240,      // kHz (CrM upper bound -> enters DCM above this)
+    peakLoadPct: 120, // % peak load condition
     zvsMarginI: 0.35,
     voRipple_mV: 200, // mVpp target output ripple
     crAuxEnabled: true,
@@ -262,6 +263,7 @@ export const DESIGN_PRESETS = {
     fsNom: 120,
     fsMin: 60,
     fsMax: 240,
+    peakLoadPct: 125,
     zvsMarginI: 0.45,
     voRipple_mV: 250,
     crAuxEnabled: true,
@@ -303,6 +305,7 @@ export const DESIGN_PRESETS = {
     fsNom: 110,
     fsMin: 55,
     fsMax: 220,
+    peakLoadPct: 130,
     zvsMarginI: 0.55,
     voRipple_mV: 350,
     crAuxEnabled: true,
@@ -340,6 +343,7 @@ export const DESIGN_PRESETS = {
     fsNom: 100,
     fsMin: 100,
     fsMax: 100,
+    peakLoadPct: 120,
     zvsMarginI: 0.55,
     voRipple_mV: 200,
     crAuxEnabled: false,
