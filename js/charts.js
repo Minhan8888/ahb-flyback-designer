@@ -641,12 +641,12 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
     const midY = p.top + p.h * 0.54;
     const s1Lbl = `S1 (${t1.toFixed(2)}µs)`;
     const s2Lbl = `S2 (${result.timing.ton2_us.toFixed(2)}µs)`;
-    const s1Cx = padL + (0.5 * t1 / totalUs) * plotW;
-    const s2Cx = padL + ((t2 + 0.5 * result.timing.ton2_us) / totalUs) * plotW;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     const w1Lbl = ctx.measureText(s1Lbl).width + 6;
     const w2Lbl = ctx.measureText(s2Lbl).width + 6;
+    const s1Cx = Math.max(padL + w1Lbl / 2 + 4, padL + (0.5 * t1 / totalUs) * plotW);
+    const s2Cx = Math.max(s1Cx + (w1Lbl + w2Lbl) / 2 + 6, padL + ((t2 + 0.5 * result.timing.ton2_us) / totalUs) * plotW);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     ctx.fillRect(s1Cx - w1Lbl / 2, midY - 10, w1Lbl, 14);
     ctx.fillRect(s2Cx - w2Lbl / 2, midY - 10, w2Lbl, 14);
     ctx.fillStyle = '#1D4ED8';

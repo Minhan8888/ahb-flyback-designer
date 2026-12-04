@@ -127,11 +127,14 @@
                   <input id="p1-fs-max" type="number" step="5" min="40" max="500" />
                 </div>
               </div>
+              <div class="mini-note">
+                <strong>頻率用途：</strong><code>基準 fs</code> 用於在額定滿載計算 <strong>Lm / Lr / Cr / Co</strong>（定頻模式即全程固定頻率）；變頻模式中 <code>fs_min ~ fs_max</code> 限制跨電壓／輕載／低壓 PDO 的變頻操作範圍（防音頻與磁芯飽和、控管高頻損耗）。
+              </div>
 
               <div class="field-grid-2">
                 <div class="field">
-                  <label for="p1-ripple">輸出漣波目標 <span class="unit">%</span></label>
-                  <input id="p1-ripple" type="number" step="0.1" min="0.2" max="5.0" />
+                  <label for="p1-ripple-mv">輸出漣波目標 ΔVo <span class="unit">mVpp</span></label>
+                  <input id="p1-ripple-mv" type="number" step="10" min="10" max="2000" />
                 </div>
                 <div class="field">
                   <label for="p1-zvs-margin">基準 ZVS 裕度 <span class="unit">A</span></label>
@@ -139,39 +142,99 @@
                 </div>
               </div>
 
+              <div class="field">
+                <label>低壓輸出並聯諧振電容 Cr_aux（提高低壓效率）</label>
+                <div class="seg-control" role="group" aria-label="低壓並聯電容切換">
+                  <button type="button" class="seg-btn active" data-p1-craux="on">啟用並聯 Cr_aux</button>
+                  <button type="button" class="seg-btn" data-p1-craux="off">不並聯 (單一 Cr)</button>
+                </div>
+              </div>
+              <div id="p1-craux-fields" class="field-grid-2">
+                <div class="field">
+                  <label for="p1-craux-vthresh">投入門檻 Vo ≤ <span class="unit">V</span></label>
+                  <input id="p1-craux-vthresh" type="number" step="1" min="4" max="40" />
+                </div>
+                <div class="field">
+                  <label for="p1-craux-ron">並聯開關 Rds(on) <span class="unit">mΩ</span></label>
+                  <input id="p1-craux-ron" type="number" step="5" min="1" max="500" />
+                </div>
+              </div>
+
               <div class="mini-note">
-                不預先限定 <strong>Dmax</strong> 與 <strong>Lr/Lm</strong>：演算法將依據下方 <strong>SR 耐壓上限</strong>、<strong>Cds1,2 / Cds_sr</strong> 與 ZVS/ZCS 條件自動搜尋最佳匝比 N 與諧振槽參數。
+                不預先限定 <strong>Dmax</strong> 與 <strong>Lr/Lm</strong>：演算法將依據下方 <strong>SR 耐壓上限</strong>、<strong>功率開關參數</strong>、<strong>變壓器規格</strong> 與 ZVS/ZCS 條件自動最佳化。
               </div>
             </div>
           </details>
 
-          <!-- 1B. Target Devices, SR Voltage Rating, Cds1/2, Cds_sr & Core -->
+          <!-- 1B. Unified Power Switch, Secondary Rectifier & Custom Transformer Core -->
           <details id="p1-sec-devices" class="param-section" open>
             <summary>
-              <span>2. 功率元件規格（耐壓、Cds1,2 與 Cds_sr）</span>
-              <span class="sec-tag">Vds_sr · Cds</span>
+              <span>2. 功率開關、整流器與變壓器規格</span>
+              <span class="sec-tag">SW · SR · CORE</span>
             </summary>
             <div class="param-body">
               <div class="field">
-                <label>主開關技術（S1 / S2）</label>
-                <div class="seg-control" role="group" aria-label="頁面1開關技術切換">
-                  <button type="button" class="seg-btn active" data-p1-sw-tech="gan">GaN HEMT</button>
-                  <button type="button" class="seg-btn" data-p1-sw-tech="si">Si MOSFET</button>
-                </div>
-              </div>
-              <div class="field">
-                <label for="p1-select-sw">主開關參考料號（自動填入 Cds1,2）</label>
+                <label for="p1-select-sw">主開關參考模板（載入後可自行修改下方參數）</label>
                 <select id="p1-select-sw"></select>
               </div>
 
-              <div class="field-grid-2">
+              <div class="field-grid-3">
                 <div class="field">
-                  <label for="p1-cds1">Cds1 (S1 輸出電容) <span class="unit">pF</span></label>
+                  <label for="p1-sw-rdson">Rds(on)25° <span class="unit">mΩ</span></label>
+                  <input id="p1-sw-rdson" type="number" step="5" min="5" max="3000" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-tc">溫飄係數 <span class="unit">%/°C</span></label>
+                  <input id="p1-sw-tc" type="number" step="0.05" min="0" max="2.5" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-tj">接面 Tj <span class="unit">°C</span></label>
+                  <input id="p1-sw-tj" type="number" step="5" min="25" max="150" />
+                </div>
+              </div>
+
+              <div class="field-grid-3">
+                <div class="field">
+                  <label for="p1-cds1">Cds1 <span class="unit">pF</span></label>
                   <input id="p1-cds1" type="number" step="2" min="5" max="1500" />
                 </div>
                 <div class="field">
-                  <label for="p1-cds2">Cds2 (S2 輸出電容) <span class="unit">pF</span></label>
+                  <label for="p1-cds2">Cds2 <span class="unit">pF</span></label>
                   <input id="p1-cds2" type="number" step="2" min="5" max="1500" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-coer">Cds(er) <span class="unit">pF</span></label>
+                  <input id="p1-sw-coer" type="number" step="2" min="5" max="1500" />
+                </div>
+              </div>
+
+              <div class="field-grid-3">
+                <div class="field">
+                  <label for="p1-sw-qg">Qg <span class="unit">nC</span></label>
+                  <input id="p1-sw-qg" type="number" step="0.5" min="0.5" max="250" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-vgs">驅動 Vgs <span class="unit">V</span></label>
+                  <input id="p1-sw-vgs" type="number" step="0.5" min="3" max="20" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-tf">關斷 tf <span class="unit">ns</span></label>
+                  <input id="p1-sw-tf" type="number" step="1" min="1" max="150" />
+                </div>
+              </div>
+
+              <div class="field-grid-3">
+                <div class="field">
+                  <label for="p1-sw-vsd">Vsd (3Q/體) <span class="unit">V</span></label>
+                  <input id="p1-sw-vsd" type="number" step="0.1" min="0.3" max="7" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-qrr">Qrr <span class="unit">nC</span></label>
+                  <input id="p1-sw-qrr" type="number" step="10" min="0" max="2500" />
+                </div>
+                <div class="field">
+                  <label for="p1-sw-tonsw">導通 ton_sw <span class="unit">ns</span></label>
+                  <input id="p1-sw-tonsw" type="number" step="1" min="1" max="120" />
                 </div>
               </div>
 
@@ -183,7 +246,7 @@
                 </div>
               </div>
               <div class="field">
-                <label for="p1-select-rect">二次側參考料號（自動填入耐壓與 Cds_sr）</label>
+                <label for="p1-select-rect">二次側參考模板（載入後可修改耐壓與 Cds_sr）</label>
                 <select id="p1-select-rect"></select>
               </div>
 
@@ -203,8 +266,41 @@
               </div>
 
               <div class="field">
-                <label for="p1-select-core">目標變壓器磁芯</label>
+                <label for="p1-select-core">變壓器磁芯快速模板（可直接自訂下方幾何與繞阻）</label>
                 <select id="p1-select-core"></select>
+              </div>
+
+              <div class="field-grid-2">
+                <div class="field">
+                  <label for="p1-core-ae">有效截面積 Ae <span class="unit">mm²</span></label>
+                  <input id="p1-core-ae" type="number" step="1" min="10" max="1000" />
+                </div>
+                <div class="field">
+                  <label for="p1-core-ve">有效體積 Ve <span class="unit">mm³</span></label>
+                  <input id="p1-core-ve" type="number" step="100" min="300" max="80000" />
+                </div>
+              </div>
+
+              <div class="field-grid-2">
+                <div class="field">
+                  <label for="p1-core-le">磁路長度 le <span class="unit">mm</span></label>
+                  <input id="p1-core-le" type="number" step="1" min="10" max="250" />
+                </div>
+                <div class="field">
+                  <label for="p1-core-bsat">飽和磁密 Bsat <span class="unit">T</span></label>
+                  <input id="p1-core-bsat" type="number" step="0.01" min="0.20" max="0.60" />
+                </div>
+              </div>
+
+              <div class="field-grid-2">
+                <div class="field">
+                  <label for="p1-rac-pri">一次側 Rac <span class="unit">Ω</span></label>
+                  <input id="p1-rac-pri" type="number" step="0.02" min="0.01" max="5" />
+                </div>
+                <div class="field">
+                  <label for="p1-rac-sec">二次側 Rac <span class="unit">Ω</span></label>
+                  <input id="p1-rac-sec" type="number" step="0.002" min="0.001" max="1" />
+                </div>
               </div>
             </div>
           </details>
@@ -378,8 +474,52 @@
               </div>
 
               <div class="field">
-                <label for="select-core">實際磁芯尺寸（計算 Bpeak 與鐵損）</label>
+                <label>低壓並聯電容 Cr_aux（Vo ≤ 門檻時並聯）</label>
+                <div class="seg-control" role="group" aria-label="頁面2低壓並聯電容切換">
+                  <button type="button" class="seg-btn active" data-p2-craux="on">啟用 Cr_aux</button>
+                  <button type="button" class="seg-btn" data-p2-craux="off">停用</button>
+                </div>
+              </div>
+              <div id="p2-craux-fields" class="field-grid-3">
+                <div class="field">
+                  <label for="in-craux">Cr_aux (nF) <span id="hint-craux" class="opt-hint"></span></label>
+                  <input id="in-craux" type="number" step="1" min="0" max="3000" />
+                </div>
+                <div class="field">
+                  <label for="in-craux-vthresh">門檻 Vo≤ <span class="unit">V</span></label>
+                  <input id="in-craux-vthresh" type="number" step="1" min="4" max="40" />
+                </div>
+                <div class="field">
+                  <label for="in-craux-ron">S_cr Rds <span class="unit">mΩ</span></label>
+                  <input id="in-craux-ron" type="number" step="5" min="1" max="500" />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="select-core">磁芯快速模板（可直接自訂下方變壓器規格）</label>
                 <select id="select-core"></select>
+              </div>
+
+              <div class="field-grid-2">
+                <div class="field">
+                  <label for="in-core-ae">有效截面積 Ae <span class="unit">mm²</span></label>
+                  <input id="in-core-ae" type="number" step="1" min="10" max="1000" />
+                </div>
+                <div class="field">
+                  <label for="in-core-ve">有效體積 Ve <span class="unit">mm³</span></label>
+                  <input id="in-core-ve" type="number" step="100" min="300" max="80000" />
+                </div>
+              </div>
+
+              <div class="field-grid-2">
+                <div class="field">
+                  <label for="in-core-le">磁路長度 le <span class="unit">mm</span></label>
+                  <input id="in-core-le" type="number" step="1" min="10" max="250" />
+                </div>
+                <div class="field">
+                  <label for="in-core-bsat">飽和磁密 Bsat <span class="unit">T</span></label>
+                  <input id="in-core-bsat" type="number" step="0.01" min="0.20" max="0.60" />
+                </div>
               </div>
 
               <div class="field-grid-2">
@@ -442,28 +582,34 @@
             </div>
           </details>
 
-          <!-- 2C. Actual Primary Switches S1 / S2 -->
+          <!-- 2C. Actual Primary Switches S1 / S2 (Unified Model — All Parameters Editable!) -->
           <details id="sec-switches" class="param-section">
             <summary>
-              <span>3. 實選主開關 S1 / S2（Si / GaN）</span>
-              <span class="sec-tag">Rds, Cds, Qg</span>
+              <span>3. 實選主功率開關 S1 / S2（完整自訂參數）</span>
+              <span class="sec-tag">Rds, Cds, Qg, Vgs</span>
             </summary>
             <div class="param-body">
-              <div class="seg-control" role="group" aria-label="實選開關技術切換">
-                <button type="button" class="seg-btn active" data-sw-tech="gan">GaN HEMT</button>
-                <button type="button" class="seg-btn" data-sw-tech="si">Si MOSFET</button>
-              </div>
-
               <div class="field">
-                <label for="select-sw-preset">快速套用開關料號模板</label>
+                <label for="select-sw-preset">快速載入開關參考模板（載入後可任意自訂）</label>
                 <select id="select-sw-preset"></select>
               </div>
 
               <div class="field-grid-3">
                 <div class="field">
                   <label for="in-sw-rdson">Rds(on)25° <span class="unit">mΩ</span></label>
-                  <input id="in-sw-rdson" type="number" step="5" min="5" max="2000" />
+                  <input id="in-sw-rdson" type="number" step="5" min="5" max="3000" />
                 </div>
+                <div class="field">
+                  <label for="in-sw-tc">溫飄係數 <span class="unit">%/°C</span></label>
+                  <input id="in-sw-tc" type="number" step="0.05" min="0" max="2.5" />
+                </div>
+                <div class="field">
+                  <label for="in-sw-tj">接面 Tj <span class="unit">°C</span></label>
+                  <input id="in-sw-tj" type="number" step="5" min="25" max="150" />
+                </div>
+              </div>
+
+              <div class="field-grid-3">
                 <div class="field">
                   <label for="in-sw1-cotr">Cds1 <span class="unit">pF</span></label>
                   <input id="in-sw1-cotr" type="number" step="2" min="5" max="1500" />
@@ -472,16 +618,20 @@
                   <label for="in-sw2-cotr">Cds2 <span class="unit">pF</span></label>
                   <input id="in-sw2-cotr" type="number" step="2" min="5" max="1500" />
                 </div>
-              </div>
-
-              <div class="field-grid-3">
                 <div class="field">
                   <label for="in-sw-coer">Cds(er) <span class="unit">pF</span></label>
                   <input id="in-sw-coer" type="number" step="2" min="5" max="1500" />
                 </div>
+              </div>
+
+              <div class="field-grid-3">
                 <div class="field">
                   <label for="in-sw-qg">Qg <span class="unit">nC</span></label>
-                  <input id="in-sw-qg" type="number" step="0.5" min="0.5" max="200" />
+                  <input id="in-sw-qg" type="number" step="0.5" min="0.5" max="250" />
+                </div>
+                <div class="field">
+                  <label for="in-sw-vgs">驅動 Vgs <span class="unit">V</span></label>
+                  <input id="in-sw-vgs" type="number" step="0.5" min="3" max="20" />
                 </div>
                 <div class="field">
                   <label for="in-sw-tf">關斷 tf <span class="unit">ns</span></label>
@@ -492,15 +642,15 @@
               <div class="field-grid-3">
                 <div class="field">
                   <label for="in-sw-vsd">Vsd (3Q/體) <span class="unit">V</span></label>
-                  <input id="in-sw-vsd" type="number" step="0.1" min="0.4" max="6" />
+                  <input id="in-sw-vsd" type="number" step="0.1" min="0.3" max="7" />
                 </div>
                 <div class="field">
                   <label for="in-sw-qrr">Qrr <span class="unit">nC</span></label>
-                  <input id="in-sw-qrr" type="number" step="10" min="0" max="2000" />
+                  <input id="in-sw-qrr" type="number" step="10" min="0" max="2500" />
                 </div>
                 <div class="field">
-                  <label for="in-sw-tj">接面溫度 Tj <span class="unit">°C</span></label>
-                  <input id="in-sw-tj" type="number" step="5" min="25" max="150" />
+                  <label for="in-sw-tonsw">導通 ton_sw <span class="unit">ns</span></label>
+                  <input id="in-sw-tonsw" type="number" step="1" min="1" max="120" />
                 </div>
               </div>
             </div>

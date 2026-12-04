@@ -138,6 +138,90 @@ console.log('\n========== Testing Cds_sr Impact on Waveforms, Ringing & Dead Tim
     `zoomTd21 and zoomTd12 contain no NaNs`);
 }
 
+// 1. Unified Switch Equivalence Test (identical parameters => 0.0000% difference regardless of tech tag)
+console.log('\n========== Testing Unified Switch Parameter Equivalence ==========');
+{
+  const p = DESIGN_PRESETS.pd65_gan;
+  const rect = getRect(p.rectifierType, p.rectifierPresetId);
+  const commonSw = {
+    name: 'Custom Unified SW',
+    rdsOn25: 0.16,
+    tempCoeff: 0.0085,
+    coTr: 65,
+    coEr: 48,
+    qg: 14,
+    vgs: 10,
+    tf: 12,
+    vsd: 1.5,
+    qrr: 180,
+    tonSw: 14
+  };
+  const swA = { ...commonSw, tech: 'gan' };
+  const swB = { ...commonSw, tech: 'si' };
+  const synth = synthesizeDesign({ ...p, sw1: swA, sw2: swA, rect });
+
+  // Test both ZVS (normal td21) and forced hard switching (short td21 = 15ns)
+  for (const td21 of [synth.td21_ns, 15]) {
+    const rA = solveOperatingPoint({ ...p, ...synth, td21_ns: td21, sw1: swA, sw2: swA, rect }, { vin: 390, vo: 20, io: 3.25 });
+    const rB = solveOperatingPoint({ ...p, ...synth, td21_ns: td21, sw1: swB, sw2: swB, rect }, { vin: 390, vo: 20, io: 3.25 });
+    const lossDiff = Math.abs(rA.losses.pLossTotal - rB.losses.pLossTotal);
+    const vdsDiff = Math.abs(rA.zvs.s1.vDs1On - rB.zvs.s1.vDs1On);
+    assert(lossDiff < 1e-9 && vdsDiff < 1e-9,
+      `Identical switch params (td21=${td21}ns) produce identical loss (${rA.losses.pLossTotal.toFixed(4)}W vs ${rB.losses.pLossTotal.toFixed(4)}W) & Vds1_on`);
+  }
+}
+
+// 2. Output Voltage Ripple Target in mVpp Test
+console.log('\n========== Testing mVpp Output Ripple Sizing ==========');
+{
+  const p = DESIGN_PRESETS.pd65_gan;
+  const sw = getSwitch(p.switchPresetId);
+  const rect = getRect(p.rectifierType, p.rectifierPresetId);
+  const sLoose = synthesizeDesign({ ...p, voRipple_mV: 400, sw1: sw, sw2: sw, rect });
+  const sTight = synthesizeDesign({ ...p, voRipple_mV: 100, sw1: sw, sw2: sw, rect });
+  assert(sTight.Co_uF > sLoose.Co_uF * 2.5,
+    `Tighter mVpp ripple target (400mV -> 100mV) scales up Co_uF (${sLoose.Co_uF}uF -> ${sTight.Co_uF}uF)`);
+}
+
+// 3. Custom Transformer Core Parameters Test (Ae, Ve, le, Bsat)
+console.log('\n========== Testing Custom Transformer Core Specs ==========');
+{
+  const p = DESIGN_PRESETS.pd65_gan;
+  const sw = getSwitch(p.switchPresetId);
+  const rect = getRect(p.rectifierType, p.rectifierPresetId);
+  const synth = synthesizeDesign({ ...p, sw1: sw, sw2: sw, rect });
+  const core1 = { id: 'custom', name: 'Custom Core 1', ae: 80, ve: 4000, le: 50, bSat: 0.38, kCore: 3.2e-11, alpha: 1.46, beta: 2.65 };
+  const core2 = { ...core1, name: 'Custom Core 2', ae: 160, ve: 8000 };
+  const r1 = solveOperatingPoint({ ...p, ...synth, core: core1, sw1: sw, sw2: sw, rect }, { vin: 390, vo: 20, io: 3.25 });
+  const r2 = solveOperatingPoint({ ...p, ...synth, core: core2, sw1: sw, sw2: sw, rect }, { vin: 390, vo: 20, io: 3.25 });
+  assert(Math.abs(r1.magnetics.bPeak_T / r2.magnetics.bPeak_T - 2.0) < 0.01,
+    `Doubling custom Ae (80 -> 160mm2) halves Bpeak (${r1.magnetics.bPeak_T.toFixed(3)}T -> ${r2.magnetics.bPeak_T.toFixed(3)}T)`);
+  assert(r1.magnetics.ae_mm2 === 80 && r2.magnetics.ve_mm3 === 8000,
+    `Custom core geometry reported accurately in magnetics result`);
+}
+
+// 4. Low-Voltage Switched Parallel Cr_aux Test
+console.log('\n========== Testing Low-Voltage Parallel Cr_aux ==========');
+{
+  const p = DESIGN_PRESETS.pd65_gan;
+  const sw = getSwitch(p.switchPresetId);
+  const rect = getRect(p.rectifierType, p.rectifierPresetId);
+  const opt = optimizeDesignFromSpec({ ...p, crAuxEnabled: true, crAuxVThresh: 12, rAuxSwOn: 0.045, sw1: sw, sw2: sw, rect }, 'efficiency');
+  assert(opt.optimal.synth.CrAux_nF > 0, `Optimizer synthesized positive Cr_aux = ${opt.optimal.synth.CrAux_nF} nF (E12: ${opt.commercial.synth.CrAux_nF} nF)`);
+  assert(opt.lowVoEval && opt.lowVoEval.effWithAux > opt.lowVoEval.effWithoutAux,
+    `Low-Vo parallel Cr_aux improves low-Vo efficiency @ ${opt.lowVoEval.voLow}V: ${opt.lowVoEval.effWithoutAux.toFixed(2)}% -> ${opt.lowVoEval.effWithAux.toFixed(2)}% (+${opt.lowVoEval.deltaEff.toFixed(2)}%)`);
+
+  const params = { ...p, ...opt.optimal.synth, crAuxEnabled: true, crAuxVThresh: 12, rAuxSwOn: 0.045, sw1: sw, sw2: sw, rect };
+  const rHighVo = solveOperatingPoint(params, { vin: 390, vo: 20, io: 3.25 });
+  const rLowVo = solveOperatingPoint(params, { vin: 390, vo: 9, io: 3.0 });
+  assert(!rHighVo.crAux.active && Math.abs(rHighVo.crAux.crEff_nF - params.Cr_nF) < 1e-6,
+    `At Vo=20V (>12V), Cr_aux is OFF (Cr_eff=${rHighVo.crAux.crEff_nF.toFixed(1)}nF)`);
+  assert(rLowVo.crAux.active && Math.abs(rLowVo.crAux.crEff_nF - (params.Cr_nF + params.CrAux_nF)) < 1e-6,
+    `At Vo=9V (<=12V), Cr_aux is ON (Cr_eff=${rLowVo.crAux.crEff_nF.toFixed(1)}nF, fr=${rLowVo.timing.fr_kHz.toFixed(1)}kHz < ${rHighVo.timing.fr_kHz.toFixed(1)}kHz)`);
+  assert(rLowVo.timing.fr_kHz < rHighVo.timing.fr_kHz,
+    `Engaging Cr_aux lowers resonant frequency fr (${rHighVo.timing.fr_kHz.toFixed(1)}kHz -> ${rLowVo.timing.fr_kHz.toFixed(1)}kHz)`);
+}
+
 if (!allPassed) {
   process.exit(1);
 }

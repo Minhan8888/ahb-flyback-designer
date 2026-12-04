@@ -26,6 +26,20 @@ export function getRdsOnHot(rdsOn25, tempCoeff, tj) {
   return rdsOn25 * Math.max(1.0, 1 + tempCoeff * (tj - 25));
 }
 
+export function resolveCore(params) {
+  const fallback = CORE_LIBRARY.find(c => c.id === params.coreId) || CORE_LIBRARY[1];
+  const c = params.core;
+  if (!c) return fallback;
+  return {
+    id: c.id || params.coreId || 'custom',
+    name: c.name || fallback.name,
+    ae: Math.max(5, Number(c.ae) || fallback.ae),
+    ve: Math.max(100, Number(c.ve) || fallback.ve),
+    le: Math.max(5, Number(c.le) || fallback.le),
+    bSat: Math.max(0.15, Number(c.bSat) || fallback.bSat)
+  };
+}
+
 /**
  * Compute effective primary-side capacitances for ZVS timing (time-related)
  * and hard-switching energy loss (energy-related).
@@ -119,20 +133,41 @@ export function synthesizeDesign(spec) {
   const Lr_uH = Math.max(1.0, Math.round(Lm_uH * lrLmRatio * 10) / 10);
   const Lr = Lr_uH * 1e-6;
 
-  // 4. Resonant capacitor Cr sized for clean AHB secondary ZCS
+  // 4. Resonant capacitor Cr sized for clean AHB secondary ZCS at Vo_max
   const ton2Nom = (1 - dNom) / fsNom;
   const targetAngle = (1.45 * Math.PI) / kRes;
   const Cr_F = Math.pow(ton2Nom / targetAngle, 2) / Lr;
   const Cr_nF = Math.max(4.7, Math.round(Cr_F * 1e9 * 10) / 10);
   const Cr = Cr_nF * 1e-9;
 
-  // 5. Output capacitor Co from ripple voltage target
-  const dVoTarget = Math.max(0.05, voMax * ((spec.voRipplePct || 1.0) / 100));
+  // 4b. Optional low-voltage switched parallel resonant capacitor Cr_aux (for Vo <= crAuxVThresh)
+  let CrAux_nF = 0;
+  if (spec.crAuxEnabled) {
+    const vThresh = spec.crAuxVThresh ?? 12;
+    let lowPdo = null;
+    if (spec.outputMode === 'multi' && Array.isArray(spec.pdos)) {
+      for (const p of spec.pdos) {
+        if (p.vo <= vThresh && (!lowPdo || p.vo * p.io > lowPdo.vo * lowPdo.io)) lowPdo = p;
+      }
+    }
+    const voLow = lowPdo ? lowPdo.vo : Math.min(voMax * 0.5, vThresh);
+    const ioLow = lowPdo ? lowPdo.io : ioAtVoMax;
+    const vroLow = N * (voLow + vfEff);
+    const dLow = Math.min(0.62, Math.max(0.05, (vroLow * (1 + lrLmRatio)) / vinNom));
+    const fsLow = Math.max((spec.fsMin || 55) * 1e3, Math.min(fsNom, (vroLow * (1 - dLow)) / Math.max(1e-9, Lm * 2 * (ioLow / N + (spec.zvsMarginI || 0.35)))));
+    const ton2Low = (1 - dLow) / fsLow;
+    const crLowEff_nF = (Math.pow(ton2Low / targetAngle, 2) / Lr) * 1e9;
+    CrAux_nF = Math.max(0, Math.min(Cr_nF * 3.5, Math.round((crLowEff_nF - Cr_nF) * 10) / 10));
+  }
+
+  // 5. Output capacitor Co from peak-to-peak ripple voltage target in mV
+  const rippleMv = spec.voRipple_mV ?? (spec.voRipplePct ? voMax * spec.voRipplePct * 10 : 200);
+  const dVoTarget = Math.max(0.01, rippleMv * 1e-3);
   const coMin_F = (ioAtVoMax * dMax) / (fsNom * (dVoTarget * 0.65));
   const Co_uF = Math.max(100, Math.ceil((coMin_F * 1e6 * 1.5) / 100) * 100);
 
-  // 6. Transformer core turns (Np, Ns)
-  const core = CORE_LIBRARY.find(c => c.id === spec.coreId) || CORE_LIBRARY[1];
+  // 6. Transformer core turns (Np, Ns) using custom or preset core parameters
+  const core = resolveCore(spec);
   const iLmPkEst = iLmAvgMax + (vroMax * (1 - dMinVinMax)) / (2 * Lm * fsNom);
   const bMaxDesign = Math.min(0.28, core.bSat * 0.72);
   const aeM2 = core.ae * 1e-6;
@@ -154,6 +189,7 @@ export function synthesizeDesign(spec) {
     Lm_uH,
     Lr_uH,
     Cr_nF,
+    CrAux_nF,
     Co_uF,
     td21_ns: td21Est_ns,
     td12_ns: td12Est_ns
@@ -179,10 +215,12 @@ export function synthesizeDesign(spec) {
     Lm_uH,
     Lr_uH,
     Cr_nF,
+    CrAux_nF,
     Co_uF,
     td21_ns,
     td12_ns,
     fr_kHz: 1 / (2 * Math.PI * Math.sqrt(Lr * Cr)) / 1e3,
+    frLow_kHz: 1 / (2 * Math.PI * Math.sqrt(Lr * (Cr_nF + CrAux_nF) * 1e-9)) / 1e3,
     dNom,
     dMaxCalc: dMax,
     lrLmActual: +(Lr_uH / Lm_uH).toFixed(3),
@@ -1137,7 +1175,12 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const N = params.N;
   const Lm = params.Lm_uH * 1e-6;
   const Lr = params.Lr_uH * 1e-6;
-  const Cr = params.Cr_nF * 1e-9;
+  const crMain_nF = params.Cr_nF;
+  const crAux_nF = params.CrAux_nF || 0;
+  const crAuxVThresh = params.crAuxVThresh ?? 12;
+  const crAuxActive = !!(params.crAuxEnabled && crAux_nF > 0 && vo <= crAuxVThresh);
+  const crEff_nF = crAuxActive ? (crMain_nF + crAux_nF) : crMain_nF;
+  const Cr = crEff_nF * 1e-9;
   const Co = params.Co_uF * 1e-6;
   const td12 = params.td12_ns * 1e-9;
   const td21 = params.td21_ns * 1e-9;
@@ -1628,12 +1671,12 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const iSecAvg = sumSec / Ts;
   const iCoRms = Math.sqrt(Math.max(0, iSecRms * iSecRms - iSecAvg * iSecAvg));
 
-  // --- Complete Loss Model ---
+  // --- Complete Loss Model (Unified Power Switch — driven strictly by user inputs!) ---
   let pS1On = 0;
   if (dt21Sim.vDs1On > 1.5) {
     const eCoss1 = 0.5 * caps.cTotalEr * dt21Sim.vDs1On * dt21Sim.vDs1On;
-    const eOverlap1 = 0.5 * dt21Sim.vDs1On * Math.abs(dt21Sim.iLrAtTd) * (params.sw1.tonSw * 1e-9);
-    const eQrr1 = (params.sw2.tech === 'si' && dt21Sim.vDs1On > vin * 0.25 && dt21Sim.iLrAtTd > 0)
+    const eOverlap1 = 0.5 * dt21Sim.vDs1On * Math.abs(dt21Sim.iLrAtTd) * ((params.sw1.tonSw || 8) * 1e-9);
+    const eQrr1 = ((params.sw2.qrr || 0) > 0 && dt21Sim.vDs1On > vin * 0.25 && dt21Sim.iLrAtTd > 0)
       ? (params.sw2.qrr * 1e-9) * vin
       : 0;
     pS1On = (eCoss1 + eOverlap1 + eQrr1) * fs;
@@ -1642,8 +1685,8 @@ export function solveOperatingPoint(params, opPoint = {}) {
   let pS2On = 0;
   if (dt12Sim.vDs2On > 1.5) {
     const eCoss2 = 0.5 * caps.cTotalEr * dt12Sim.vDs2On * dt12Sim.vDs2On;
-    const eOverlap2 = 0.5 * dt12Sim.vDs2On * Math.abs(dt12Sim.iLrAtTd) * (params.sw2.tonSw * 1e-9);
-    const eQrr2 = (params.sw1.tech === 'si' && dt12Sim.vDs2On > vin * 0.25 && dt12Sim.iLrAtTd < 0)
+    const eOverlap2 = 0.5 * dt12Sim.vDs2On * Math.abs(dt12Sim.iLrAtTd) * ((params.sw2.tonSw || 8) * 1e-9);
+    const eQrr2 = ((params.sw1.qrr || 0) > 0 && dt12Sim.vDs2On > vin * 0.25 && dt12Sim.iLrAtTd < 0)
       ? (params.sw1.qrr * 1e-9) * vin
       : 0;
     pS2On = (eCoss2 + eOverlap2 + eQrr2) * fs;
@@ -1684,7 +1727,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const pRectTotal = pRectCond + pRectSw + pRectGate;
 
   const pXfrmCu = iPriRms * iPriRms * params.rAcPri + iSecRms * iSecRms * params.rAcSec;
-  const core = CORE_LIBRARY.find(c => c.id === params.coreId) || CORE_LIBRARY[1];
+  const core = resolveCore(params);
   const np = Math.max(4, params.Np || Math.round(N * 6));
   const aeM2 = core.ae * 1e-6;
   const veM3 = core.ve * 1e-9;
@@ -1695,7 +1738,13 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const pXfrmCore = pvCore * veM3;
   const airGap_mm = ((MU0 * np * np * aeM2) / Lm) * 1e3;
 
-  const pCrEsr = iPriRms * iPriRms * params.esrCr;
+  // Resonant capacitor ESR + switched parallel Cr_aux branch loss (current splits by C ratio)
+  const shareMain = crAuxActive ? (crMain_nF / crEff_nF) : 1;
+  const shareAux = crAuxActive ? (crAux_nF / crEff_nF) : 0;
+  const iCrMainRms = iPriRms * shareMain;
+  const iCrAuxRms = iPriRms * shareAux;
+  const rAuxBranch = (params.esrCr || 0.025) + (params.rAuxSwOn ?? 0.045);
+  const pCrEsr = iCrMainRms * iCrMainRms * params.esrCr + iCrAuxRms * iCrAuxRms * rAuxBranch;
   const pCoEsr = iCoRms * iCoRms * params.esrCo;
 
   const pSwTotal = pS1On + pS2On + pS1Off + pS2Off;
@@ -1731,6 +1780,16 @@ export function solveOperatingPoint(params, opPoint = {}) {
 
   return {
     opPoint: { vin, vo, io, pOut },
+    crAux: {
+      enabled: !!params.crAuxEnabled,
+      active: crAuxActive,
+      vThresh: crAuxVThresh,
+      crMain_nF,
+      crAux_nF,
+      crEff_nF,
+      iCrMainRms,
+      iCrAuxRms
+    },
     timing: {
       fs_kHz: fs / 1e3,
       Ts_us: Ts * 1e6,
@@ -1809,6 +1868,9 @@ export function solveOperatingPoint(params, opPoint = {}) {
     },
     magnetics: {
       coreName: core.name,
+      ae_mm2: core.ae,
+      ve_mm3: core.ve,
+      le_mm: core.le,
       Np: np,
       Ns: Math.max(1, Math.round(np / N)),
       bPeak_T: bPeak,
@@ -1893,8 +1955,8 @@ export function sweepDeadTime21(params, baseResult, minNs = 15, maxNs = 420, poi
     let pS1On = 0;
     if (sim.vDs1On > 1.5) {
       const eCoss = 0.5 * caps.cTotalEr * sim.vDs1On * sim.vDs1On;
-      const eOv = 0.5 * sim.vDs1On * Math.abs(sim.iLrAtTd) * (params.sw1.tonSw * 1e-9);
-      const eQrr = (params.sw2.tech === 'si' && sim.vDs1On > vin * 0.25 && sim.iLrAtTd > 0)
+      const eOv = 0.5 * sim.vDs1On * Math.abs(sim.iLrAtTd) * ((params.sw1.tonSw || 8) * 1e-9);
+      const eQrr = ((params.sw2.qrr || 0) > 0 && sim.vDs1On > vin * 0.25 && sim.iLrAtTd > 0)
         ? (params.sw2.qrr * 1e-9) * vin
         : 0;
       pS1On = (eCoss + eOv + eQrr) * fs;
@@ -1988,6 +2050,8 @@ export function evaluateAllPdos(params, vin) {
       pOut: pdo.vo * pdo.io,
       fs_kHz: r.timing.fs_kHz,
       D: r.timing.D,
+      crAuxActive: r.crAux.active,
+      crEff_nF: r.crAux.crEff_nF,
       vCrAvg: r.voltages.vCrAvg,
       vDiodePeak: r.voltages.vDiodePeakWithRing,
       iPriRms: r.currents.iPriRms,
@@ -2029,10 +2093,9 @@ export function snapToStandardValue(val, series = 'E12') {
  * Free-Search Multi-Point Parameter Optimizer (Page 1: Spec -> Optimal Components)
  *
  * Does NOT require pre-constraining Dmax or Lr/Lm!
- * Instead, automatically determines the feasible turns ratio window from the user's
- * SR MOSFET / Diode voltage rating & derating constraint (rectVMaxRated * rectDeratingPct%),
- * and searches across feasible (N / D, Lr/Lm, ZVS margin, kRes) accounting for
- * Cds1, Cds2, and Cds_sr (both ZVS capacitance AND Lr-Cds_sr ringing overshoot & loss!).
+ * Automatically optimizes:
+ *  - Turns ratio N, Lm, Lr, Cr, Co, td21/td12 from SR voltage rating, Cds1/2, Cds_sr, and mV ripple spec
+ *  - Optional switched parallel capacitor Cr_aux for maximizing low-Vo efficiency
  */
 export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
   let voMax = spec.vo;
@@ -2050,12 +2113,9 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
   const rectDeratingPct = spec.rectDeratingPct || 80;
   const vSrAllowed = rectVMaxRated * (rectDeratingPct / 100);
 
-  // Estimate minimum feasible N from SR voltage rating at Vin_max:
-  // Vds_sr ≈ Vo_max + (Vin_max - N*Vo_max)/N = Vin_max / N  =>  N_min ≈ Vin_max / vSrAllowed
   const nMinFromSr = spec.vinMax / Math.max(voMax + 12, vSrAllowed * 0.96);
   const dMinFromSr = (nMinFromSr * (voMax + 0.5)) / spec.vinMin;
 
-  // Build free-search Dmax candidates covering the entire physically feasible region [max(0.30, dMinFromSr), 0.60]
   const dLow = Math.min(0.56, Math.max(0.30, dMinFromSr * 0.94));
   const dHigh = Math.min(0.60, Math.max(dLow + 0.08, 0.54));
   const dCandidates = [];
@@ -2064,7 +2124,6 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     dCandidates.push(+(dLow + (i / (nD - 1)) * (dHigh - dLow)).toFixed(3));
   }
 
-  // Free search over Lr/Lm ratios (integrated leakage ~3.5% to external resonant ~11%)
   const lrLmCandidates = [0.04, 0.065, 0.10];
 
   const baseZvs = Math.max(0.15, spec.zvsMarginI || 0.35);
@@ -2106,10 +2165,8 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
             const rNom = solveOperatingPoint(fullParams, { vin: spec.vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
             const rMax = solveOperatingPoint(fullParams, { vin: spec.vinMax, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
 
-            // Composite engineering objective score
             let score = rNom.losses.efficiency * 2.0 + rMax.losses.efficiency * 1.0;
 
-            // 1. HARD CONSTRAINT: Secondary SR MOSFET / Diode Voltage Rating (incl. Lr-Cds_sr ringing peak!)
             if (rMax.srCheck.passed) {
               score += 22;
             } else {
@@ -2117,7 +2174,6 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
               score -= (35 + overV * 2.5);
             }
 
-            // 2. Full ZVS across Vin_nom & Vin_max (accounting for Cds1 + Cds2 + Cds_sr/N^2)
             if (rNom.zvs.s1.zvsStatus === 'full' && rNom.zvs.s2.zvsStatus === 'full') score += 12;
             else if (rNom.zvs.s1.zvsStatus === 'partial') score -= 8;
             else score -= 24;
@@ -2126,17 +2182,13 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
             else if (rMax.zvs.s1.zvsStatus === 'partial') score -= 6;
             else score -= 20;
 
-            // 3. Secondary ZCS & Magnetic Saturation
             if (rNom.timing.secReachedZcs) score += 5;
             else score -= 8;
 
             if (rNom.magnetics.saturated || rMax.magnetics.saturated) score -= 30;
-
-            // 4. Penalize excessive Cr ripple or excessive Cds_sr ringing overshoot
             if (rNom.voltages.vCrRipplePP > spec.vinNom * 0.35) score -= 4;
             if (rMax.srCheck.overshootV > vSrAllowed * 0.18) score -= 4;
 
-            // 5. Objective-specific weighting
             if (objective === 'zvs_margin') {
               score += Math.min(9, rMax.zvs.s1EnergyMarginRatio * 1.6);
             } else if (objective === 'compact') {
@@ -2161,12 +2213,92 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
   }
 
   const win = bestCandidate;
+
+  // Optimize switched parallel capacitor Cr_aux across all low-voltage PDOs (Vo <= crAuxVThresh)
+  let lowVoEval = null;
+  if (spec.crAuxEnabled) {
+    const vThresh = spec.crAuxVThresh ?? 12;
+    const lowPdos = [];
+    if (spec.outputMode === 'multi' && Array.isArray(spec.pdos)) {
+      for (const p of spec.pdos) {
+        if (p.vo <= vThresh) lowPdos.push(p);
+      }
+      lowPdos.sort((a, b) => a.vo - b.vo);
+    }
+    if (lowPdos.length === 0) {
+      lowPdos.push({ vo: Math.min(voMax * 0.45, vThresh), io: ioAtVoMax });
+    }
+
+    const baseLowResults = lowPdos.map(lp =>
+      solveOperatingPoint(
+        { ...win.fullParams, crAuxEnabled: false, CrAux_nF: 0 },
+        { vin: spec.vinNom, vo: lp.vo, io: lp.io, includeWaveforms: false }
+      )
+    );
+
+    const mults = [0.4, 0.7, 1.0, 1.4, 2.0, 2.8, 3.6];
+    let bestAuxScore = -Infinity;
+    let bestAuxNf = win.synth.CrAux_nF;
+    let bestLowResults = baseLowResults;
+
+    for (const m of mults) {
+      const candAux = Math.max(4.7, Math.round(win.synth.Cr_nF * m * 10) / 10);
+      const resList = lowPdos.map(lp =>
+        solveOperatingPoint(
+          { ...win.fullParams, crAuxEnabled: true, CrAux_nF: candAux },
+          { vin: spec.vinNom, vo: lp.vo, io: lp.io, includeWaveforms: false }
+        )
+      );
+      // Score across all low-Vo PDOs, prioritizing efficiency improvement & ZCS
+      let s = 0;
+      resList.forEach((rAux, idx) => {
+        const w = idx === 0 ? 1.5 : 1.0; // emphasize lowest Vo where pulse is narrowest
+        s += w * (
+          rAux.losses.efficiency * 2.5
+          + (rAux.timing.secReachedZcs ? 3.0 : -6.0)
+          + (rAux.zvs.s1.zvsStatus === 'full' ? 1.0 : 0)
+        );
+      });
+      if (s > bestAuxScore) {
+        bestAuxScore = s;
+        bestAuxNf = candAux;
+        bestLowResults = resList;
+      }
+    }
+
+    win.synth = {
+      ...win.synth,
+      CrAux_nF: bestAuxNf,
+      frLow_kHz: 1 / (2 * Math.PI * Math.sqrt(win.synth.Lr_uH * 1e-6 * (win.synth.Cr_nF + bestAuxNf) * 1e-9)) / 1e3
+    };
+    win.fullParams = { ...win.candSpec, ...win.synth };
+    if (win.rNom?.crAux) win.rNom.crAux.crAux_nF = bestAuxNf;
+    if (win.rMax?.crAux) win.rMax.crAux.crAux_nF = bestAuxNf;
+
+    // Report the lowest-Vo PDO (where Cr_aux yields the clearest low-voltage gain)
+    const primaryLow = lowPdos[0];
+    const rNoAux = baseLowResults[0];
+    const rBestAux = bestLowResults[0];
+    lowVoEval = {
+      voLow: primaryLow.vo,
+      ioLow: primaryLow.io,
+      vThresh,
+      effWithoutAux: rNoAux.losses.efficiency,
+      effWithAux: rBestAux.losses.efficiency,
+      deltaEff: rBestAux.losses.efficiency - rNoAux.losses.efficiency,
+      iSecRmsWithout: rNoAux.currents.iSecRms,
+      iSecRmsWith: rBestAux.currents.iSecRms,
+      frLow_kHz: win.synth.frLow_kHz
+    };
+  }
+
   const rMin = solveOperatingPoint(win.fullParams, { vin: spec.vinMin, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
 
   // Commercial snapped parts (realistic off-the-shelf E12 / standard values)
   const commLm_uH = Math.max(20, Math.round(win.synth.Lm_uH / 10) * 10);
   const commLr_uH = Math.max(1.0, Math.round(win.synth.Lr_uH * 2) / 2);
   const commCr_nF = snapToStandardValue(win.synth.Cr_nF, 'E12');
+  const commCrAux_nF = win.synth.CrAux_nF > 0 ? snapToStandardValue(win.synth.CrAux_nF, 'E12') : 0;
   const STD_CAPS_UF = [100, 120, 150, 180, 220, 270, 330, 390, 470, 560, 680, 820, 1000, 1200, 1500, 2200, 3300, 4700];
   const commCo_uF = STD_CAPS_UF.find(v => v >= win.synth.Co_uF) || Math.ceil(win.synth.Co_uF / 500) * 500;
   const commTd21_ns = Math.round(win.synth.td21_ns / 10) * 10;
@@ -2177,10 +2309,12 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     Lm_uH: commLm_uH,
     Lr_uH: commLr_uH,
     Cr_nF: commCr_nF,
+    CrAux_nF: commCrAux_nF,
     Co_uF: commCo_uF,
     td21_ns: commTd21_ns,
     td12_ns: commTd12_ns,
-    fr_kHz: 1 / (2 * Math.PI * Math.sqrt(commLr_uH * 1e-6 * commCr_nF * 1e-9)) / 1e3
+    fr_kHz: 1 / (2 * Math.PI * Math.sqrt(commLr_uH * 1e-6 * commCr_nF * 1e-9)) / 1e3,
+    frLow_kHz: 1 / (2 * Math.PI * Math.sqrt(commLr_uH * 1e-6 * (commCr_nF + commCrAux_nF) * 1e-9)) / 1e3
   };
   const commercialParams = { ...win.candSpec, ...commercialSynth };
   const rCommNom = solveOperatingPoint(commercialParams, { vin: spec.vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
@@ -2190,6 +2324,7 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     evaluated,
     voMax,
     ioAtVoMax,
+    lowVoEval,
     srConstraint: {
       vRated: rectVMaxRated,
       deratingPct: rectDeratingPct,

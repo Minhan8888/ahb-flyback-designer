@@ -106,6 +106,11 @@ export const SWITCH_LIBRARY = {
   ]
 };
 
+export const ALL_SWITCH_PRESETS = [
+  ...SWITCH_LIBRARY.gan,
+  ...SWITCH_LIBRARY.si
+];
+
 export const RECTIFIER_LIBRARY = {
   diode: [
     {
@@ -198,7 +203,7 @@ export const FERRITE_STEINMETZ = {
 export const DESIGN_PRESETS = {
   pd65_gan: {
     name: '65W USB-PD 3.0 GaN 適配器 (PFC Bus)',
-    description: '高效率 65W USB-PD 多組輸出，採用 650V GaN HEMT、100V SR MOSFET 與變頻半週期 ZVS 控制',
+    description: '高效率 65W USB-PD 多組輸出，採用 650V GaN HEMT、100V SR MOSFET 與低壓並聯電容 Cr_aux',
     outputMode: 'multi',
     controlMode: 'variable_freq',
     vinMin: 370,
@@ -217,12 +222,15 @@ export const DESIGN_PRESETS = {
     fsMin: 65,       // kHz
     fsMax: 240,      // kHz
     zvsMarginI: 0.35,
-    voRipplePct: 1.0,
+    voRipple_mV: 200, // mVpp target output ripple
+    crAuxEnabled: true,
+    crAuxVThresh: 12, // V (engage parallel Cr_aux when Vo <= 12V)
+    rAuxSwOn: 0.045,  // Ohm (series switch Rds(on) for Cr_aux branch)
     switchPresetId: 'gan_650v_150m',
     rectifierType: 'sr',
     rectifierPresetId: 'sr_100v_4m',
-    rectVMaxRated: 100,   // V (SR MOSFET / Diode voltage rating constraint)
-    rectDeratingPct: 80,  // % (max allowed Vds_sr_peak <= 80% * Vds_sr_rated)
+    rectVMaxRated: 100,
+    rectDeratingPct: 80,
     coreId: 'eq25',
     tjSwitch: 85,
     tjRect: 85,
@@ -235,7 +243,7 @@ export const DESIGN_PRESETS = {
   },
   pd140_gan: {
     name: '140W USB-PD 3.1 EPR GaN 適配器 (28V/5A)',
-    description: '140W EPR 寬範圍多組輸出，650V 95mΩ GaN + 150V 同步整流，變頻諧振 ZVS 控制',
+    description: '140W EPR 寬範圍多組輸出，650V 95mΩ GaN + 150V 同步整流，低壓並聯電容 Cr_aux',
     outputMode: 'multi',
     controlMode: 'variable_freq',
     vinMin: 375,
@@ -255,7 +263,10 @@ export const DESIGN_PRESETS = {
     fsMin: 60,
     fsMax: 240,
     zvsMarginI: 0.45,
-    voRipplePct: 1.0,
+    voRipple_mV: 250,
+    crAuxEnabled: true,
+    crAuxVThresh: 15,
+    rAuxSwOn: 0.035,
     switchPresetId: 'gan_650v_95m',
     rectifierType: 'sr',
     rectifierPresetId: 'sr_150v_7m',
@@ -273,7 +284,7 @@ export const DESIGN_PRESETS = {
   },
   pd240_gan: {
     name: '240W USB-PD 3.1 EPR GaN 電源 (48V/5A)',
-    description: '高功率 240W 48V 輸出，採用 50mΩ GaN + 200V SR，PQ32/20 磁芯',
+    description: '高功率 240W 48V 輸出，採用 50mΩ GaN + 200V SR，PQ32/20 磁芯與低壓並聯電容 Cr_aux',
     outputMode: 'multi',
     controlMode: 'variable_freq',
     vinMin: 380,
@@ -293,7 +304,10 @@ export const DESIGN_PRESETS = {
     fsMin: 55,
     fsMax: 220,
     zvsMarginI: 0.55,
-    voRipplePct: 1.0,
+    voRipple_mV: 350,
+    crAuxEnabled: true,
+    crAuxVThresh: 22,
+    rAuxSwOn: 0.030,
     switchPresetId: 'gan_650v_50m',
     rectifierType: 'sr',
     rectifierPresetId: 'sr_200v_12m',
@@ -327,7 +341,10 @@ export const DESIGN_PRESETS = {
     fsMin: 100,
     fsMax: 100,
     zvsMarginI: 0.55,
-    voRipplePct: 1.0,
+    voRipple_mV: 200,
+    crAuxEnabled: false,
+    crAuxVThresh: 12,
+    rAuxSwOn: 0.045,
     switchPresetId: 'si_650v_190m',
     rectifierType: 'diode',
     rectifierPresetId: 'diode_100v_sbr',

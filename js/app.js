@@ -8,7 +8,7 @@
 
 import {
   DESIGN_PRESETS,
-  SWITCH_LIBRARY,
+  ALL_SWITCH_PRESETS,
   RECTIFIER_LIBRARY,
   CORE_LIBRARY
 } from './presets.js';
@@ -51,8 +51,10 @@ const state = {
     fsMin: 65,
     fsMax: 240,
     zvsMarginI: 0.35,
-    voRipplePct: 1.0,
-    swTech: 'gan',
+    voRipple_mV: 200,
+    crAuxEnabled: true,
+    crAuxVThresh: 12,
+    rAuxSwOn: 0.045,
     swPresetId: 'gan_650v_150m',
     sw1: null,
     sw2: null,
@@ -64,6 +66,7 @@ const state = {
     rectDeratingPct: 80,
     tjRect: 85,
     coreId: 'eq25',
+    core: null,
     rAcPri: 0.28,
     rAcSec: 0.012,
     esrCr: 0.025,
@@ -86,15 +89,19 @@ const state = {
     Lm_uH: 327,
     Lr_uH: 13.1,
     Cr_nF: 47,
+    crAuxEnabled: true,
+    CrAux_nF: 68,
+    crAuxVThresh: 12,
+    rAuxSwOn: 0.045,
     Co_uF: 200,
     coreId: 'eq25',
+    core: null,
     rAcPri: 0.28,
     rAcSec: 0.012,
     esrCr: 0.025,
     esrCo: 0.018,
     td21_ns: 130,
     td12_ns: 50,
-    swTech: 'gan',
     swPresetId: 'gan_650v_150m',
     sw1: null,
     sw2: null,
@@ -123,7 +130,11 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 function findSwitchPreset(id) {
-  return [...SWITCH_LIBRARY.gan, ...SWITCH_LIBRARY.si].find(s => s.id === id) || SWITCH_LIBRARY.gan[0];
+  return ALL_SWITCH_PRESETS.find(s => s.id === id) || ALL_SWITCH_PRESETS[0];
+}
+
+function findCorePreset(id) {
+  return CORE_LIBRARY.find(c => c.id === id) || CORE_LIBRARY[1];
 }
 
 function findRectPreset(type, id) {
@@ -225,6 +236,7 @@ function loadPreset(key) {
 
   const swObj = findSwitchPreset(p.switchPresetId);
   const rectObj = findRectPreset(p.rectifierType, p.rectifierPresetId);
+  const coreObj = findCorePreset(p.coreId);
 
   state.spec = {
     outputMode: p.outputMode,
@@ -239,8 +251,10 @@ function loadPreset(key) {
     fsMin: p.fsMin,
     fsMax: p.fsMax,
     zvsMarginI: p.zvsMarginI,
-    voRipplePct: p.voRipplePct,
-    swTech: swObj.tech,
+    voRipple_mV: p.voRipple_mV || 200,
+    crAuxEnabled: !!p.crAuxEnabled,
+    crAuxVThresh: p.crAuxVThresh || 12,
+    rAuxSwOn: p.rAuxSwOn ?? 0.045,
     swPresetId: swObj.id,
     sw1: { ...swObj },
     sw2: { ...swObj },
@@ -251,7 +265,8 @@ function loadPreset(key) {
     rectVMaxRated: p.rectVMaxRated || rectObj.vMax || 100,
     rectDeratingPct: p.rectDeratingPct || 80,
     tjRect: p.tjRect,
-    coreId: p.coreId,
+    coreId: coreObj.id,
+    core: { ...coreObj },
     rAcPri: p.rAcPri,
     rAcSec: p.rAcSec,
     esrCr: p.esrCr,
@@ -296,15 +311,19 @@ function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
     Lm_uH: chosen.Lm_uH,
     Lr_uH: chosen.Lr_uH,
     Cr_nF: chosen.Cr_nF,
+    crAuxEnabled: state.spec.crAuxEnabled,
+    CrAux_nF: chosen.CrAux_nF || 0,
+    crAuxVThresh: state.spec.crAuxVThresh,
+    rAuxSwOn: state.spec.rAuxSwOn,
     Co_uF: chosen.Co_uF,
     coreId: state.spec.coreId,
+    core: { ...state.spec.core },
     rAcPri: state.spec.rAcPri,
     rAcSec: state.spec.rAcSec,
     esrCr: state.spec.esrCr,
     esrCo: state.spec.esrCo,
     td21_ns: chosen.td21_ns,
     td12_ns: chosen.td12_ns,
-    swTech: state.spec.swTech,
     swPresetId: state.spec.swPresetId,
     sw1: { ...state.spec.sw1 },
     sw2: { ...state.spec.sw2 },
@@ -342,12 +361,13 @@ function syncPage1UiFromState() {
 
   document.querySelectorAll('[data-output-mode]').forEach(b => b.classList.toggle('active', b.dataset.outputMode === s.outputMode));
   document.querySelectorAll('[data-control-mode]').forEach(b => b.classList.toggle('active', b.dataset.controlMode === s.controlMode));
-  document.querySelectorAll('[data-p1-sw-tech]').forEach(b => b.classList.toggle('active', b.dataset.p1SwTech === s.swTech));
+  document.querySelectorAll('[data-p1-craux]').forEach(b => b.classList.toggle('active', (b.dataset.p1Craux === 'on') === s.crAuxEnabled));
   document.querySelectorAll('[data-p1-rect-type]').forEach(b => b.classList.toggle('active', b.dataset.p1RectType === s.rectType));
   document.querySelectorAll('[data-opt-obj]').forEach(b => b.classList.toggle('active', b.dataset.optObj === state.optObjective));
 
   $('p1-single-output-fields').style.display = s.outputMode === 'single' ? 'grid' : 'none';
   $('p1-multi-output-fields').style.display = s.outputMode === 'multi' ? 'flex' : 'none';
+  $('p1-craux-fields').style.display = s.crAuxEnabled ? 'grid' : 'none';
 
   $('p1-vin-min').value = s.vinMin;
   $('p1-vin-nom').value = s.vinNom;
@@ -359,12 +379,25 @@ function syncPage1UiFromState() {
   $('p1-fs-max').value = s.fsMax;
   $('p1-fs-min').disabled = s.controlMode === 'fixed_freq';
   $('p1-fs-max').disabled = s.controlMode === 'fixed_freq';
-  $('p1-ripple').value = s.voRipplePct;
+  $('p1-ripple-mv').value = s.voRipple_mV;
   $('p1-zvs-margin').value = s.zvsMarginI;
+  $('p1-craux-vthresh').value = s.crAuxVThresh;
+  $('p1-craux-ron').value = Math.round((s.rAuxSwOn ?? 0.045) * 1000);
 
-  populateDeviceDropdown('p1-select-sw', SWITCH_LIBRARY[s.swTech], s.swPresetId);
+  // Unified Power Switch Dropdown & All 12 Editable Parameters
+  populateDeviceDropdown('p1-select-sw', ALL_SWITCH_PRESETS, s.swPresetId);
+  $('p1-sw-rdson').value = +(s.sw1.rdsOn25 * 1000).toFixed(1);
+  $('p1-sw-tc').value = +(s.sw1.tempCoeff * 100).toFixed(2);
+  $('p1-sw-tj').value = s.tjSwitch;
   $('p1-cds1').value = s.sw1.coTr;
   $('p1-cds2').value = s.sw2.coTr;
+  $('p1-sw-coer').value = s.sw1.coEr;
+  $('p1-sw-qg').value = s.sw1.qg;
+  $('p1-sw-vgs').value = s.sw1.vgs;
+  $('p1-sw-tf').value = s.sw1.tf;
+  $('p1-sw-vsd').value = s.sw1.vsd;
+  $('p1-sw-qrr').value = s.sw1.qrr;
+  $('p1-sw-tonsw').value = s.sw1.tonSw;
 
   populateDeviceDropdown('p1-select-rect', RECTIFIER_LIBRARY[s.rectType], s.rectPresetId);
   $('p1-lbl-vrated').textContent = isSr ? 'SR 耐壓' : '二極體耐壓';
@@ -373,7 +406,14 @@ function syncPage1UiFromState() {
   $('p1-sr-derate').value = s.rectDeratingPct;
   $('p1-cds-sr').value = s.rect.cd;
 
+  // Custom Transformer Core & Winding Parameters
   $('p1-select-core').value = s.coreId;
+  $('p1-core-ae').value = s.core.ae;
+  $('p1-core-ve').value = s.core.ve;
+  $('p1-core-le').value = s.core.le;
+  $('p1-core-bsat').value = s.core.bSat;
+  $('p1-rac-pri').value = s.rAcPri;
+  $('p1-rac-sec').value = s.rAcSec;
 
   renderPage1PdoEditor();
 }
@@ -423,12 +463,14 @@ function renderPage1Results() {
   const secCapName = isSr ? 'Cds_sr' : 'Cd';
   const secDevName = isSr ? 'SR MOSFET' : '二極體 D';
   const objNames = { efficiency: '最高效率', zvs_margin: 'ZVS 寬裕度', compact: '體積／高頻' };
+  const lv = opt.lowVoEval;
 
   $('p1-opt-summary-note').innerHTML = `
     <strong>已自由搜尋 ${opt.evaluated} 組設計點（目標：${objNames[opt.objective]}）</strong><br/>
     基準工況：<span class="mono">${opt.voMax}V / ${opt.ioAtVoMax}A (${(opt.voMax * opt.ioAtVoMax).toFixed(1)}W)</span><br/>
     自動求得：<span class="mono">Dmax=${(opt.tunedTargets.dMaxDerived * 100).toFixed(1)}% · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}% · N=${optS.N}</span><br/>
     ${secDevName} 耐壓上限：<span class="mono">${opt.srConstraint.vAllowed.toFixed(0)}V (${opt.srConstraint.deratingPct}%×${opt.srConstraint.vRated}V)</span>
+    ${lv ? `<br/>低壓並聯 (${lv.voLow}V/${lv.ioLow}A)：<span class="mono">${lv.effWithoutAux.toFixed(2)}% → <strong>${lv.effWithAux.toFixed(2)}%</strong> (${lv.deltaEff >= 0 ? '+' : ''}${lv.deltaEff.toFixed(2)}%)</span>` : ''}
   `;
 
   // SR Voltage Constraint Alert
@@ -453,7 +495,7 @@ function renderPage1Results() {
   $('p1-kpi-zvs-sub').textContent = `計入 ${secCapName}/N²=${rNom.capacitances.cdReflected_pF.toFixed(1)}pF · 裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`;
 
   $('p1-kpi-tank').textContent = `${optS.Lm_uH}µH / ${optS.Lr_uH}µH / ${optS.Cr_nF}nF`;
-  $('p1-kpi-fr').textContent = `N=${optS.N.toFixed(2)} (${optS.Np}:${optS.Ns}) · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}%`;
+  $('p1-kpi-fr').textContent = `N=${optS.N.toFixed(2)} (${optS.Np}:${optS.Ns})${optS.CrAux_nF > 0 ? ` · 並聯 +${optS.CrAux_nF}nF` : ` · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}%`}`;
 
   const magOk = !rMin.magnetics.saturated && !rNom.magnetics.saturated && !rMax.magnetics.saturated;
   const srOk = opt.srConstraint.met;
@@ -470,16 +512,29 @@ function renderPage1Results() {
   const vCrRated = Math.ceil((rMax.voltages.vCrMax * 1.4) / 50) * 50;
   const vSwRated = Math.ceil((state.spec.vinMax * 1.35) / 50) * 50;
   const rows = [
-    ['變壓器匝比 N (Np : Ns)', `${optS.N.toFixed(2)} : 1 (${optS.Np}T : ${optS.Ns}T)`, `${commS.N.toFixed(2)} : 1 (${commS.Np}T : ${commS.Ns}T)`, `Dmax=${(rMin.timing.D * 100).toFixed(1)}% · Bpeak=${rMax.magnetics.bPeak_T.toFixed(3)}T`, `依 ${secDevName} 耐壓 (${opt.srConstraint.vRated}V) 自動最佳化`],
+    ['變壓器匝比 N (Np : Ns)', `${optS.N.toFixed(2)} : 1 (${optS.Np}T : ${optS.Ns}T)`, `${commS.N.toFixed(2)} : 1 (${commS.Np}T : ${commS.Ns}T)`, `Ae=${state.spec.core.ae}mm² · Bpk=${rMax.magnetics.bPeak_T.toFixed(3)}T (≤${state.spec.core.bSat}T)`, `依 ${secDevName} 耐壓 (${opt.srConstraint.vRated}V) 自動最佳化`],
     ['激磁電感 Lm', `${optS.Lm_uH.toFixed(0)} µH`, `${commS.Lm_uH.toFixed(0)} µH`, `Ipk=${rMax.currents.iLmMax.toFixed(2)}A · 氣隙 lg≈${rNom.magnetics.airGap_mm.toFixed(2)}mm`, `計入 Cds1+Cds2+${secCapName}/N² (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)`],
     ['諧振／漏感 Lr', `${optS.Lr_uH.toFixed(1)} µH`, `${commS.Lr_uH.toFixed(1)} µH`, `Lr/Lm=${(optS.Lr_uH / optS.Lm_uH * 100).toFixed(1)}% · Irms=${rMin.currents.iPriRms.toFixed(2)}A`, `自動最佳化漏感比兼顧效率與振鈴`],
-    ['諧振電容 Cr', `${optS.Cr_nF.toFixed(1)} nF`, `${commS.Cr_nF} nF (E12)`, `Vpk=${rMax.voltages.vCrMax.toFixed(0)}V (建議 ≥${vCrRated}V C0G/Film)`, `調諧 fr=${optS.fr_kHz.toFixed(1)}kHz 達成次級 ZCS`],
-    ['輸出電容 Co', `${optS.Co_uF.toFixed(0)} µF`, `${commS.Co_uF} µF (標準值)`, `Ico_rms=${rNom.currents.iCoRms.toFixed(2)}A · ΔVo≈${rNom.voltages.vOutRipplePP_mV.toFixed(0)}mVpp`, `滿足 ≤ ${state.spec.voRipplePct}% 輸出漣波規格`],
+    ['主諧振電容 Cr', `${optS.Cr_nF.toFixed(1)} nF`, `${commS.Cr_nF} nF (E12)`, `Vpk=${rMax.voltages.vCrMax.toFixed(0)}V (建議 ≥${vCrRated}V C0G/Film)`, `高壓調諧 fr=${optS.fr_kHz.toFixed(1)}kHz 達成次級 ZCS`]
+  ];
+
+  if (state.spec.crAuxEnabled && optS.CrAux_nF > 0) {
+    rows.push([
+      `低壓並聯電容 Cr_aux (Vo≤${state.spec.crAuxVThresh}V)`,
+      `${optS.CrAux_nF.toFixed(1)} nF`,
+      `${commS.CrAux_nF} nF (E12)`,
+      `S_cr 耐壓 ≥${vCrRated}V · 等效 ${(optS.Cr_nF + optS.CrAux_nF).toFixed(1)}nF (fr=${optS.frLow_kHz.toFixed(0)}kHz)`,
+      lv ? `${lv.voLow}V 效率 ${lv.effWithoutAux.toFixed(1)}%→${lv.effWithAux.toFixed(1)}% (${lv.deltaEff >= 0 ? '+' : ''}${lv.deltaEff.toFixed(2)}%)` : '低壓投入展寬次級電流降 Irms'
+    ]);
+  }
+
+  rows.push(
+    ['輸出電容 Co', `${optS.Co_uF.toFixed(0)} µF`, `${commS.Co_uF} µF (標準值)`, `Ico_rms=${rNom.currents.iCoRms.toFixed(2)}A · ΔVo≈${rNom.voltages.vOutRipplePP_mV.toFixed(0)}mVpp`, `滿足 ≤ ${state.spec.voRipple_mV} mVpp 輸出漣波目標`],
     ['死區時間 td21 (S2→S1)', `${optS.td21_ns} ns`, `${commS.td21_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s1.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s1.tdMax ? Math.round(rNom.zvs.s1.tdMax * 1e9) : '∞'} ns]`, `已計入 ${secCapName}/N² 充放電時間`],
     ['死區時間 td12 (S1→S2)', `${optS.td12_ns} ns`, `${commS.td12_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s2.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s2.tdMax ? Math.round(rNom.zvs.s2.tdMax * 1e9) : '∞'} ns]`, `緊貼 td_min 降第三象限／體二極體損耗`],
-    ['主開關 S1 / S2', `${state.spec.sw1.name}`, `耐壓 ≥ ${vSwRated} V`, `Cds1=${state.spec.sw1.coTr}pF / Cds2=${state.spec.sw2.coTr}pF`, `Is1=${rMin.currents.iS1Rms.toFixed(2)}A / Is2=${rMin.currents.iS2Rms.toFixed(2)}A`],
+    ['主功率開關 S1 / S2', `${(state.spec.sw1.rdsOn25 * 1000).toFixed(0)}mΩ (${(state.spec.sw1.tempCoeff * 100).toFixed(2)}%/°C)`, `耐壓 ≥ ${vSwRated} V`, `Cds1=${state.spec.sw1.coTr}pF / Cds2=${state.spec.sw2.coTr}pF · Vgs=${state.spec.sw1.vgs}V`, `Is1=${rMin.currents.iS1Rms.toFixed(2)}A / Is2=${rMin.currents.iS2Rms.toFixed(2)}A`],
     [`二次側 ${secDevName}`, `${state.spec.rect.name}`, `限定 ${opt.srConstraint.vRated}V (降額 ${opt.srConstraint.vAllowed.toFixed(0)}V)`, `Vpk=${rMax.srCheck.vPeak.toFixed(1)}V (+${rMax.srCheck.overshootV.toFixed(1)}V 振鈴)`, `${secCapName}=${state.spec.rect.cd}pF (f_ring=${rNom.srCheck.fRing_MHz.toFixed(1)}MHz)`]
-  ];
+  );
 
   $('p1-table-optimal-bom').innerHTML = `
     <thead>
@@ -563,7 +618,20 @@ function syncPage2UiFromState() {
   $('in-lr').value = a.Lr_uH;
   $('in-cr').value = a.Cr_nF;
   $('in-co').value = a.Co_uF;
+
+  document.querySelectorAll('[data-p2-craux]').forEach(b => b.classList.toggle('active', (b.dataset.p2Craux === 'on') === !!a.crAuxEnabled));
+  $('p2-craux-fields').style.display = a.crAuxEnabled ? 'grid' : 'none';
+  $('in-craux').value = a.CrAux_nF || 0;
+  $('in-craux-vthresh').value = a.crAuxVThresh ?? 12;
+  $('in-craux-ron').value = Math.round((a.rAuxSwOn ?? 0.045) * 1000);
+
   $('select-core').value = a.coreId;
+  if (a.core) {
+    $('in-core-ae').value = a.core.ae;
+    $('in-core-ve').value = a.core.ve;
+    $('in-core-le').value = a.core.le;
+    $('in-core-bsat').value = a.core.bSat;
+  }
   $('in-rac-pri').value = a.rAcPri;
   $('in-rac-sec').value = a.rAcSec;
   $('in-esr-cr').value = a.esrCr;
@@ -574,17 +642,20 @@ function syncPage2UiFromState() {
   $('range-td12').value = Math.min(350, Math.max(15, a.td12_ns));
   $('num-td12').value = a.td12_ns;
 
-  document.querySelectorAll('[data-sw-tech]').forEach(b => b.classList.toggle('active', b.dataset.swTech === a.swTech));
-  populateDeviceDropdown('select-sw-preset', SWITCH_LIBRARY[a.swTech], a.swPresetId);
+  // Unified Power Switch Dropdown & All 12 Editable Parameters
+  populateDeviceDropdown('select-sw-preset', ALL_SWITCH_PRESETS, a.swPresetId);
   $('in-sw-rdson').value = +(a.sw1.rdsOn25 * 1000).toFixed(1);
+  $('in-sw-tc').value = +((a.sw1.tempCoeff ?? 0.0065) * 100).toFixed(2);
+  $('in-sw-tj').value = a.tjSwitch;
   $('in-sw1-cotr').value = a.sw1.coTr;
   $('in-sw2-cotr').value = a.sw2.coTr;
   $('in-sw-coer').value = a.sw1.coEr;
   $('in-sw-qg').value = a.sw1.qg;
+  $('in-sw-vgs').value = a.sw1.vgs ?? 10;
   $('in-sw-tf').value = a.sw1.tf;
   $('in-sw-vsd').value = a.sw1.vsd;
   $('in-sw-qrr').value = a.sw1.qrr;
-  $('in-sw-tj').value = a.tjSwitch;
+  $('in-sw-tonsw').value = a.sw1.tonSw ?? 12;
 
   document.querySelectorAll('[data-rect-type]').forEach(b => b.classList.toggle('active', b.dataset.rectType === a.rectType));
   populateDeviceDropdown('select-rect-preset', RECTIFIER_LIBRARY[a.rectType], a.rectPresetId);
@@ -651,6 +722,7 @@ function updatePage2OptimalHintsAndBanner() {
   $('hint-lm').textContent = `建議 ${optS.Lm_uH}`;
   $('hint-lr').textContent = `建議 ${optS.Lr_uH}`;
   $('hint-cr').textContent = `建議 ${optS.Cr_nF}`;
+  if ($('hint-craux')) $('hint-craux').textContent = optS.CrAux_nF > 0 ? `建議 ${optS.CrAux_nF}` : '';
   $('hint-co').textContent = `建議 ${optS.Co_uF}`;
   $('hint-td21').textContent = `建議 ${optS.td21_ns}`;
   $('hint-td12').textContent = `建議 ${optS.td12_ns}`;
@@ -661,6 +733,9 @@ function updatePage2OptimalHintsAndBanner() {
   if (Math.abs(a.Lm_uH - optS.Lm_uH) > 0.5) diffs.push(`Lm (${a.Lm_uH} vs ${optS.Lm_uH}µH)`);
   if (Math.abs(a.Lr_uH - optS.Lr_uH) > 0.05) diffs.push(`Lr (${a.Lr_uH} vs ${optS.Lr_uH}µH)`);
   if (Math.abs(a.Cr_nF - optS.Cr_nF) > 0.05) diffs.push(`Cr (${a.Cr_nF} vs ${optS.Cr_nF}nF)`);
+  if (a.crAuxEnabled && Math.abs((a.CrAux_nF || 0) - (optS.CrAux_nF || 0)) > 0.5) {
+    diffs.push(`Cr_aux (${a.CrAux_nF} vs ${optS.CrAux_nF || 0}nF)`);
+  }
   if (Math.abs(a.Co_uF - optS.Co_uF) > 1) diffs.push(`Co (${a.Co_uF} vs ${optS.Co_uF}µF)`);
   if (Math.abs(a.td21_ns - optS.td21_ns) > 1) diffs.push(`td21 (${a.td21_ns} vs ${optS.td21_ns}ns)`);
   if (Math.abs(a.rect.cd - state.spec.rect.cd) > 1) {
@@ -674,7 +749,7 @@ function updatePage2OptimalHintsAndBanner() {
     $('p2-sync-text').innerHTML = `<strong>實選零件模式（已調整）：</strong> ${diffs.join(' · ')} — 下方電壓、電流、S1 關斷瞬降、Lr-Cds_sr 振鈴與雙週期波形皆已即時重算。`;
   } else {
     banner.classList.remove('modified');
-    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改實際料號數值（含 Cds1/2、Cds_sr、Cr、Lm、Lr）以檢視雙週期波形與應力變化。`;
+    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改實際料號數值（含開關參數、Cds_sr、Cr / Cr_aux、變壓器規格）以檢視雙週期波形與應力變化。`;
   }
 }
 
@@ -739,7 +814,8 @@ function recomputePage2() {
     : `Vds2_on = ${res.zvs.s2.vDs2On.toFixed(0)} V · SwOn ${res.losses.pS2On.toFixed(2)} W`;
 
   $('kpi-fs').textContent = `${res.timing.fs_kHz.toFixed(1)} kHz`;
-  $('kpi-duty').textContent = `D = ${(res.timing.D * 100).toFixed(1)}% · fr = ${res.timing.fr_kHz.toFixed(1)} kHz`;
+  const crAuxTag = res.crAux?.active ? ` · Cr_aux ON (${res.crAux.crEff_nF.toFixed(0)}nF)` : '';
+  $('kpi-duty').textContent = `D = ${(res.timing.D * 100).toFixed(1)}% · fr = ${res.timing.fr_kHz.toFixed(1)} kHz${crAuxTag}`;
 
   renderPage2KeyVoltagesCurrents(res, params);
   renderZvsTabDetails(res, params);
@@ -894,11 +970,11 @@ function renderZvsTabDetails(res, params) {
     });
   }
 
-  if (params.sw1.tech === 'gan' && res.losses.pDtTotal > 0.35) {
+  if (params.sw1.vsd >= 1.8 && res.losses.pDtTotal > 0.35) {
     advices.push({
       level: 'warn',
-      tag: 'GaN 3Q',
-      text: `GaN 第三象限壓降較高（Vsd ≈ ${params.sw1.vsd}V），目前 Dead-Time 損耗達 ${res.losses.pDtTotal.toFixed(2)}W，建議將 td21/td12 貼近 td_min + 15ns。`
+      tag: '高 Vsd',
+      text: `主開關第三象限 / 體二極體壓降較高（Vsd = ${params.sw1.vsd}V），目前 Dead-Time 損耗達 ${res.losses.pDtTotal.toFixed(2)}W，建議將 td21/td12 貼近 td_min + 15ns。`
     });
   }
 
@@ -946,6 +1022,7 @@ function renderLossTabDetails(res) {
           <th class="num">Po (W)</th>
           <th class="num">fs (kHz)</th>
           <th class="num">D (%)</th>
+          <th class="num">Cr_eff</th>
           <th class="num">Vsr_pk</th>
           <th class="num">Ipri_rms</th>
           <th>S1 ZVS</th>
@@ -956,12 +1033,16 @@ function renderLossTabDetails(res) {
       </thead><tbody>`;
     state.lastPdoResults.forEach(p => {
       const isActive = p.idx === state.activePdoIndex;
+      const crCell = p.crAuxActive
+        ? `<span class="badge badge-ok" title="低壓並聯 Cr_aux 已投入">${p.crEff_nF.toFixed(0)} nF (+Aux)</span>`
+        : `${p.crEff_nF.toFixed(0)} nF`;
       html += `
         <tr class="clickable-row ${isActive ? 'active-row' : ''}" data-pdo-idx="${p.idx}">
           <td><strong>${p.label}</strong></td>
           <td class="num">${p.pOut.toFixed(1)}</td>
           <td class="num">${p.fs_kHz.toFixed(1)}</td>
           <td class="num">${(p.D * 100).toFixed(1)}%</td>
+          <td class="num">${crCell}</td>
           <td class="num">${p.vDiodePeak.toFixed(1)} V</td>
           <td class="num">${p.iPriRms.toFixed(2)} A</td>
           <td>${statusBadgeHtml(p.s1Zvs)}</td>
@@ -989,6 +1070,7 @@ function renderBomAndMagneticsTables(res, params) {
   const c = res.currents;
   const v = res.voltages;
   const secCapName = params.rect.type === 'sr' ? 'Cds_sr' : 'Cd';
+  const aux = res.crAux;
 
   const fmtDelta = (actualVal, optVal, unit = '') => {
     if (optVal === undefined || optVal === null) return '—';
@@ -999,15 +1081,31 @@ function renderBomAndMagneticsTables(res, params) {
   };
 
   const rows = [
-    ['高側開關 S1', params.sw1.name, `Cds1=${params.sw1.coTr} pF`, `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS1Rms.toFixed(2)}A`, `${(res.losses.pS1On + res.losses.pS1Off + res.losses.pS1Cond + res.losses.pDt1).toFixed(2)} W`],
-    ['低側開關 S2', params.sw2.name, `Cds2=${params.sw2.coTr} pF`, `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS2Rms.toFixed(2)}A`, `${(res.losses.pS2On + res.losses.pS2Off + res.losses.pS2Cond + res.losses.pDt2).toFixed(2)} W`],
+    ['高側開關 S1', `${(params.sw1.rdsOn25 * 1000).toFixed(0)}mΩ · Vgs ${params.sw1.vgs}V`, `Cds1=${params.sw1.coTr}pF · Qrr=${params.sw1.qrr}nC`, `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS1Rms.toFixed(2)}A`, `${(res.losses.pS1On + res.losses.pS1Off + res.losses.pS1Cond + res.losses.pDt1).toFixed(2)} W`],
+    ['低側開關 S2', `${(params.sw2.rdsOn25 * 1000).toFixed(0)}mΩ · Vgs ${params.sw2.vgs}V`, `Cds2=${params.sw2.coTr}pF · Vsd=${params.sw2.vsd}V`, `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS2Rms.toFixed(2)}A`, `${(res.losses.pS2On + res.losses.pS2Off + res.losses.pS2Cond + res.losses.pDt2).toFixed(2)} W`],
     ['激磁電感 Lm', `${params.Lm_uH.toFixed(0)} µH (N=${params.N.toFixed(2)}:1)`, fmtDelta(params.Lm_uH, optS?.Lm_uH, 'µH'), `Ipk=${c.iLmMax.toFixed(2)}A, ΔI=${(c.iLmMax - c.iLmMin).toFixed(2)}A`, `${res.losses.pXfrmTotal.toFixed(2)} W`],
     ['諧振／漏感 Lr', `${params.Lr_uH.toFixed(1)} µH`, fmtDelta(params.Lr_uH, optS?.Lr_uH, 'µH'), `fr=${res.timing.fr_kHz.toFixed(1)}kHz, Irms=${c.iPriRms.toFixed(2)}A`, '計入變壓器'],
-    ['諧振電容 Cr', `${params.Cr_nF.toFixed(1)} nF`, fmtDelta(params.Cr_nF, optS?.Cr_nF, 'nF'), `Vpk=${v.vCrMax.toFixed(0)}V (Δ${v.vCrRipplePP.toFixed(1)}Vpp), Irms=${c.iPriRms.toFixed(2)}A`, `${res.losses.pCrEsr.toFixed(3)} W`],
+    ['主諧振電容 Cr', `${params.Cr_nF.toFixed(1)} nF`, fmtDelta(params.Cr_nF, optS?.Cr_nF, 'nF'), `Vpk=${v.vCrMax.toFixed(0)}V (Δ${v.vCrRipplePP.toFixed(1)}Vpp), Irms=${(aux?.active ? aux.iCrMainRms : c.iPriRms).toFixed(2)}A`, `${res.losses.pCrEsr.toFixed(3)} W`]
+  ];
+
+  if (params.crAuxEnabled && (params.CrAux_nF || 0) > 0) {
+    const auxState = aux?.active
+      ? `<span class="badge badge-ok">● ON (投入中 · Cr_eff=${aux.crEff_nF.toFixed(1)}nF)</span>`
+      : `<span class="badge">○ OFF (門檻 Vo≤${aux?.vThresh ?? params.crAuxVThresh}V)</span>`;
+    rows.push([
+      '低壓並聯 Cr_aux + S_cr',
+      `${params.CrAux_nF.toFixed(1)} nF (Rds=${Math.round((params.rAuxSwOn ?? 0.045) * 1000)}mΩ)`,
+      fmtDelta(params.CrAux_nF, optS?.CrAux_nF, 'nF'),
+      `${auxState} · Iaux=${(aux?.iCrAuxRms || 0).toFixed(2)}A`,
+      '計入 Cr 支路'
+    ]);
+  }
+
+  rows.push(
     [`二次側 ${params.rect.type === 'sr' ? 'SR MOSFET' : 'Diode D'}`, params.rect.name, `${secCapName}=${params.rect.cd}pF · 耐壓 ${res.srCheck.vRated}V`, `Vpk=${v.vDiodePeakWithRing.toFixed(1)}V (≤${res.srCheck.vAllowed.toFixed(0)}V), Irms=${c.iSecRms.toFixed(2)}A`, `${res.losses.pRectTotal.toFixed(2)} W`],
     ['輸出電容 Co', `${params.Co_uF.toFixed(0)} µF`, fmtDelta(params.Co_uF, optS?.Co_uF, 'µF'), `Ico_rms=${c.iCoRms.toFixed(2)}A, ΔVo≈${v.vOutRipplePP_mV.toFixed(0)}mVpp`, `${res.losses.pCoEsr.toFixed(3)} W`],
     ['死區時間 td21 / td12', `${params.td21_ns} / ${params.td12_ns} ns`, fmtDelta(params.td21_ns, optS?.td21_ns, 'ns'), `S1=${res.zvs.s1.zvsStatus.toUpperCase()} / S2=${res.zvs.s2.zvsStatus.toUpperCase()}`, `${res.losses.pDtTotal.toFixed(2)} W`]
-  ];
+  );
 
   $('table-bom-stress').innerHTML = `
     <thead>
@@ -1024,14 +1122,14 @@ function renderBomAndMagneticsTables(res, params) {
   $('table-magnetics').innerHTML = `
     <thead>
       <tr>
-        <th>磁芯型號</th><th class="num">Np / Ns</th><th class="num">峰值磁密 Bpeak</th><th class="num">擺幅 ΔB</th><th class="num">估算氣隙 lg</th><th class="num">銅損 / 鐵損</th><th>狀態</th>
+        <th>磁芯規格 (Ae / Ve / le)</th><th class="num">Np / Ns</th><th class="num">峰值磁密 Bpeak / Bsat</th><th class="num">擺幅 ΔB</th><th class="num">估算氣隙 lg</th><th class="num">銅損 / 鐵損</th><th>狀態</th>
       </tr>
     </thead>
     <tbody>
       <tr>
-        <td><strong>${m.coreName}</strong></td>
+        <td><strong>${m.coreName}</strong> <span class="mono" style="font-size:11px; color:#64748B;">(${m.ae_mm2}mm² / ${m.ve_mm3}mm³ / ${m.le_mm}mm)</span></td>
         <td class="num">${params.Np} / ${params.Ns}</td>
-        <td class="num">${m.bPeak_T.toFixed(3)} T</td>
+        <td class="num">${m.bPeak_T.toFixed(3)} / ${m.bSat_T.toFixed(2)} T</td>
         <td class="num">${m.deltaB_T.toFixed(3)} T</td>
         <td class="num">${m.airGap_mm.toFixed(2)} mm</td>
         <td class="num">${res.losses.pXfrmCu.toFixed(2)} / ${res.losses.pXfrmCore.toFixed(2)} W</td>
@@ -1055,7 +1153,7 @@ function focusSidebarSection(secId) {
 function exportJson() {
   const payload = {
     tool: 'AHB Flyback Designer (2-Page)',
-    version: '2.1',
+    version: '2.2',
     exportedAt: new Date().toISOString(),
     optObjective: state.optObjective,
     spec: state.spec,
@@ -1075,8 +1173,24 @@ function importJsonFile(file) {
     try {
       const parsed = JSON.parse(reader.result);
       if (parsed.spec && parsed.actual) {
-        state.spec = parsed.spec;
-        state.actual = parsed.actual;
+        const sp = { ...parsed.spec };
+        const ac = { ...parsed.actual };
+        // Backward-compatibility migration for v2.1 JSON files
+        if (sp.voRipple_mV == null) {
+          sp.voRipple_mV = sp.voRipplePct != null ? Math.round((sp.vo || 20) * (sp.voRipplePct / 100) * 1000) : 200;
+        }
+        if (!sp.core) sp.core = { ...findCorePreset(sp.coreId) };
+        if (!ac.core) ac.core = { ...findCorePreset(ac.coreId) };
+        if (sp.crAuxEnabled == null) sp.crAuxEnabled = false;
+        if (sp.crAuxVThresh == null) sp.crAuxVThresh = 12;
+        if (sp.rAuxSwOn == null) sp.rAuxSwOn = 0.045;
+        if (ac.crAuxEnabled == null) ac.crAuxEnabled = false;
+        if (ac.CrAux_nF == null) ac.CrAux_nF = 0;
+        if (ac.crAuxVThresh == null) ac.crAuxVThresh = 12;
+        if (ac.rAuxSwOn == null) ac.rAuxSwOn = 0.045;
+
+        state.spec = sp;
+        state.actual = ac;
         state.optObjective = parsed.optObjective || 'efficiency';
         state.opVin = state.spec.vinNom;
         syncPage1UiFromState();
@@ -1106,11 +1220,16 @@ function exportCsvBom() {
     ['Operating Point', 'fs', res.timing.fs_kHz.toFixed(2), 'kHz'],
     ['Operating Point', 'Duty D', (res.timing.D * 100).toFixed(2), '%'],
     ['Actual Parts', 'Turns Ratio N (Np:Ns)', `${a.N.toFixed(2)} (${a.Np}:${a.Ns})`, ':1'],
+    ['Actual Parts', 'Transformer Core (Ae/Ve/le/Bsat)', `${res.magnetics.coreName} (${res.magnetics.ae_mm2}mm2 / ${res.magnetics.ve_mm3}mm3 / ${res.magnetics.le_mm}mm / ${res.magnetics.bSat_T}T)`, ''],
     ['Actual Parts', 'Lm', a.Lm_uH.toFixed(1), 'uH'],
     ['Actual Parts', 'Lr', a.Lr_uH.toFixed(2), 'uH'],
-    ['Actual Parts', 'Cr', a.Cr_nF.toFixed(1), 'nF'],
+    ['Actual Parts', 'Cr (Main)', a.Cr_nF.toFixed(1), 'nF'],
+    ['Actual Parts', 'Cr_aux (Low-Vo Parallel)', a.crAuxEnabled ? `${a.CrAux_nF.toFixed(1)} (${res.crAux.active ? 'ON' : 'OFF'} @ Vo<=${a.crAuxVThresh}V)` : 'Disabled', 'nF'],
+    ['Actual Parts', 'Cr_eff (Active)', res.crAux.crEff_nF.toFixed(1), 'nF'],
     ['Actual Parts', 'Co', a.Co_uF.toFixed(0), 'uF'],
-    ['Actual Parts', 'Cds1 / Cds2', `${a.sw1.coTr} / ${a.sw2.coTr}`, 'pF'],
+    ['Actual Parts', 'Switch Rds(on)25 / TempCoeff / Tj', `${(a.sw1.rdsOn25 * 1000).toFixed(1)}mOhm / ${(a.sw1.tempCoeff * 100).toFixed(2)}%/C / ${a.tjSwitch}C`, ''],
+    ['Actual Parts', 'Cds1 / Cds2 / Cds(er)', `${a.sw1.coTr} / ${a.sw2.coTr} / ${a.sw1.coEr}`, 'pF'],
+    ['Actual Parts', 'Qg / Vgs / tf / Vsd / Qrr / ton_sw', `${a.sw1.qg}nC / ${a.sw1.vgs}V / ${a.sw1.tf}ns / ${a.sw1.vsd}V / ${a.sw1.qrr}nC / ${a.sw1.tonSw}ns`, ''],
     ['Actual Parts', secCapName, a.rect.cd, 'pF'],
     ['Actual Parts', 'SR Voltage Rating (Derated)', `${res.srCheck.vRated} (${res.srCheck.vAllowed.toFixed(0)})`, 'V'],
     ['Actual Parts', 'td21 / td12', `${a.td21_ns} / ${a.td12_ns}`, 'ns'],
@@ -1184,24 +1303,20 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll('[data-p1-craux]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.spec.crAuxEnabled = btn.dataset.p1Craux === 'on';
+      syncPage1UiFromState();
+      runPage1Optimization(false);
+    });
+  });
+
   $('p1-btn-add-pdo').addEventListener('click', () => {
     const last = state.spec.pdos[state.spec.pdos.length - 1] || { vo: 20, io: 3 };
     const nextVo = Math.min(48, last.vo + 5);
     state.spec.pdos.push({ label: `${nextVo}V / ${last.io}A`, vo: nextVo, io: last.io });
     renderPage1PdoEditor();
     runPage1Optimization(false);
-  });
-
-  document.querySelectorAll('[data-p1-sw-tech]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.spec.swTech = btn.dataset.p1SwTech;
-      const first = SWITCH_LIBRARY[state.spec.swTech][0];
-      state.spec.swPresetId = first.id;
-      state.spec.sw1 = { ...first };
-      state.spec.sw2 = { ...first };
-      syncPage1UiFromState();
-      runPage1Optimization(false);
-    });
   });
 
   $('p1-select-sw').addEventListener('change', (e) => {
@@ -1235,7 +1350,10 @@ function bindEvents() {
   });
 
   $('p1-select-core').addEventListener('change', (e) => {
-    state.spec.coreId = e.target.value;
+    const c = findCorePreset(e.target.value);
+    state.spec.coreId = c.id;
+    state.spec.core = { ...c };
+    syncPage1UiFromState();
     runPage1Optimization(false);
   });
 
@@ -1264,22 +1382,36 @@ function bindEvents() {
   bindP1Num('p1-fs-nom', v => { state.spec.fsNom = v; }, 30, 450);
   bindP1Num('p1-fs-min', v => { state.spec.fsMin = v; }, 20, 350);
   bindP1Num('p1-fs-max', v => { state.spec.fsMax = v; }, 40, 550);
-  bindP1Num('p1-ripple', v => { state.spec.voRipplePct = v; }, 0.2, 5.0);
+  bindP1Num('p1-ripple-mv', v => { state.spec.voRipple_mV = v; }, 10, 2000);
   bindP1Num('p1-zvs-margin', v => { state.spec.zvsMarginI = v; }, 0.1, 2.5);
-  // Direct Cds1, Cds2, Cds_sr, SR Vds_rated & derating inputs on Page 1!
-  bindP1Num('p1-cds1', v => {
-    const ratio = state.spec.sw1.coEr / Math.max(1, state.spec.sw1.coTr);
-    state.spec.sw1.coTr = v;
-    state.spec.sw1.coEr = Math.round(v * ratio);
-  }, 5, 2000);
-  bindP1Num('p1-cds2', v => {
-    const ratio = state.spec.sw2.coEr / Math.max(1, state.spec.sw2.coTr);
-    state.spec.sw2.coTr = v;
-    state.spec.sw2.coEr = Math.round(v * ratio);
-  }, 5, 2000);
+  bindP1Num('p1-craux-vthresh', v => { state.spec.crAuxVThresh = v; }, 4, 40);
+  bindP1Num('p1-craux-ron', v => { state.spec.rAuxSwOn = v / 1000; }, 1, 500);
+
+  // Page 1 Unified Power Switch — All 12 Editable Parameters
+  bindP1Num('p1-sw-rdson', v => { state.spec.sw1.rdsOn25 = v / 1000; state.spec.sw2.rdsOn25 = v / 1000; }, 5, 3000);
+  bindP1Num('p1-sw-tc', v => { state.spec.sw1.tempCoeff = v / 100; state.spec.sw2.tempCoeff = v / 100; }, 0, 2.5);
+  bindP1Num('p1-sw-tj', v => { state.spec.tjSwitch = v; }, 25, 150);
+  bindP1Num('p1-cds1', v => { state.spec.sw1.coTr = v; }, 5, 2000);
+  bindP1Num('p1-cds2', v => { state.spec.sw2.coTr = v; }, 5, 2000);
+  bindP1Num('p1-sw-coer', v => { state.spec.sw1.coEr = v; state.spec.sw2.coEr = v; }, 5, 2000);
+  bindP1Num('p1-sw-qg', v => { state.spec.sw1.qg = v; state.spec.sw2.qg = v; }, 0.5, 300);
+  bindP1Num('p1-sw-vgs', v => { state.spec.sw1.vgs = v; state.spec.sw2.vgs = v; }, 3, 20);
+  bindP1Num('p1-sw-tf', v => { state.spec.sw1.tf = v; state.spec.sw2.tf = v; }, 1, 200);
+  bindP1Num('p1-sw-vsd', v => { state.spec.sw1.vsd = v; state.spec.sw2.vsd = v; }, 0.3, 7);
+  bindP1Num('p1-sw-qrr', v => { state.spec.sw1.qrr = v; state.spec.sw2.qrr = v; }, 0, 3000);
+  bindP1Num('p1-sw-tonsw', v => { state.spec.sw1.tonSw = v; state.spec.sw2.tonSw = v; }, 1, 150);
+
   bindP1Num('p1-sr-vrated', v => { state.spec.rectVMaxRated = v; }, 30, 600);
   bindP1Num('p1-sr-derate', v => { state.spec.rectDeratingPct = v; }, 50, 95);
   bindP1Num('p1-cds-sr', v => { state.spec.rect.cd = v; }, 10, 8000);
+
+  // Page 1 Custom Transformer Core & Winding Parameters
+  bindP1Num('p1-core-ae', v => { state.spec.core.ae = v; state.spec.core.name = '自訂磁芯'; }, 10, 1000);
+  bindP1Num('p1-core-ve', v => { state.spec.core.ve = v; state.spec.core.name = '自訂磁芯'; }, 300, 80000);
+  bindP1Num('p1-core-le', v => { state.spec.core.le = v; state.spec.core.name = '自訂磁芯'; }, 10, 250);
+  bindP1Num('p1-core-bsat', v => { state.spec.core.bSat = v; }, 0.2, 0.6);
+  bindP1Num('p1-rac-pri', v => { state.spec.rAcPri = v; }, 0.01, 5);
+  bindP1Num('p1-rac-sec', v => { state.spec.rAcSec = v; }, 0.001, 1);
 
   // ---------- PAGE 2 INPUTS (ACTUAL SELECTED PARTS) ----------
   const bindP2Num = (id, setter, min, max) => {
@@ -1308,15 +1440,37 @@ function bindEvents() {
   bindP2Num('in-lr', v => { state.actual.Lr_uH = v; }, 0.5, 400);
   bindP2Num('in-cr', v => { state.actual.Cr_nF = v; }, 2, 1500);
   bindP2Num('in-co', v => { state.actual.Co_uF = v; }, 22, 15000);
+
+  document.querySelectorAll('[data-p2-craux]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.actual.crAuxEnabled = btn.dataset.p2Craux === 'on';
+      if (state.actual.crAuxEnabled && !(state.actual.CrAux_nF > 0)) {
+        state.actual.CrAux_nF = state.optResult?.optimal?.synth?.CrAux_nF || Math.round(state.actual.Cr_nF * 1.2);
+      }
+      syncPage2UiFromState();
+      recomputePage2();
+    });
+  });
+  bindP2Num('in-craux', v => { state.actual.CrAux_nF = v; }, 0, 3000);
+  bindP2Num('in-craux-vthresh', v => { state.actual.crAuxVThresh = v; }, 4, 40);
+  bindP2Num('in-craux-ron', v => { state.actual.rAuxSwOn = v / 1000; }, 1, 500);
+
+  $('select-core').addEventListener('change', (e) => {
+    const c = findCorePreset(e.target.value);
+    state.actual.coreId = c.id;
+    state.actual.core = { ...c };
+    syncPage2UiFromState();
+    recomputePage2();
+  });
+  bindP2Num('in-core-ae', v => { state.actual.core.ae = v; state.actual.core.name = '自訂磁芯'; }, 10, 1000);
+  bindP2Num('in-core-ve', v => { state.actual.core.ve = v; state.actual.core.name = '自訂磁芯'; }, 300, 80000);
+  bindP2Num('in-core-le', v => { state.actual.core.le = v; state.actual.core.name = '自訂磁芯'; }, 10, 250);
+  bindP2Num('in-core-bsat', v => { state.actual.core.bSat = v; }, 0.2, 0.6);
+
   bindP2Num('in-rac-pri', v => { state.actual.rAcPri = v; }, 0.01, 5);
   bindP2Num('in-rac-sec', v => { state.actual.rAcSec = v; }, 0.001, 1);
   bindP2Num('in-esr-cr', v => { state.actual.esrCr = v; }, 0.001, 0.5);
   bindP2Num('in-esr-co', v => { state.actual.esrCo = v; }, 0.001, 0.5);
-
-  $('select-core').addEventListener('change', (e) => {
-    state.actual.coreId = e.target.value;
-    recomputePage2();
-  });
 
   $('range-td21').addEventListener('input', (e) => {
     state.actual.td21_ns = parseInt(e.target.value, 10);
@@ -1357,19 +1511,7 @@ function bindEvents() {
     recomputePage2();
   });
 
-  // Page 2 Switch & Rectifier inputs
-  document.querySelectorAll('[data-sw-tech]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.actual.swTech = btn.dataset.swTech;
-      const first = SWITCH_LIBRARY[state.actual.swTech][0];
-      state.actual.swPresetId = first.id;
-      state.actual.sw1 = { ...first };
-      state.actual.sw2 = { ...first };
-      syncPage2UiFromState();
-      recomputePage2();
-    });
-  });
-
+  // Page 2 Unified Power Switch & Rectifier inputs
   $('select-sw-preset').addEventListener('change', (e) => {
     const sw = findSwitchPreset(e.target.value);
     state.actual.swPresetId = sw.id;
@@ -1380,14 +1522,17 @@ function bindEvents() {
   });
 
   bindP2Num('in-sw-rdson', v => { state.actual.sw1.rdsOn25 = v / 1000; state.actual.sw2.rdsOn25 = v / 1000; }, 5, 3000);
+  bindP2Num('in-sw-tc', v => { state.actual.sw1.tempCoeff = v / 100; state.actual.sw2.tempCoeff = v / 100; }, 0, 2.5);
+  bindP2Num('in-sw-tj', v => { state.actual.tjSwitch = v; }, 25, 150);
   bindP2Num('in-sw1-cotr', v => { state.actual.sw1.coTr = v; }, 5, 2000);
   bindP2Num('in-sw2-cotr', v => { state.actual.sw2.coTr = v; }, 5, 2000);
   bindP2Num('in-sw-coer', v => { state.actual.sw1.coEr = v; state.actual.sw2.coEr = v; }, 5, 2000);
   bindP2Num('in-sw-qg', v => { state.actual.sw1.qg = v; state.actual.sw2.qg = v; }, 0.5, 300);
+  bindP2Num('in-sw-vgs', v => { state.actual.sw1.vgs = v; state.actual.sw2.vgs = v; }, 3, 20);
   bindP2Num('in-sw-tf', v => { state.actual.sw1.tf = v; state.actual.sw2.tf = v; }, 1, 200);
   bindP2Num('in-sw-vsd', v => { state.actual.sw1.vsd = v; state.actual.sw2.vsd = v; }, 0.3, 7);
   bindP2Num('in-sw-qrr', v => { state.actual.sw1.qrr = v; state.actual.sw2.qrr = v; }, 0, 3000);
-  bindP2Num('in-sw-tj', v => { state.actual.tjSwitch = v; }, 25, 150);
+  bindP2Num('in-sw-tonsw', v => { state.actual.sw1.tonSw = v; state.actual.sw2.tonSw = v; }, 1, 150);
 
   document.querySelectorAll('[data-rect-type]').forEach(btn => {
     btn.addEventListener('click', () => {
