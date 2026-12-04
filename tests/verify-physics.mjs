@@ -122,6 +122,20 @@ console.log('\n========== Testing Cds_sr Impact on Waveforms, Ringing & Dead Tim
   assert(rLarge.srCheck.overshootV > rSmall.srCheck.overshootV, `Larger Cds_sr increases Vds_sr ringing overshoot (+${rSmall.srCheck.overshootV.toFixed(1)}V -> +${rLarge.srCheck.overshootV.toFixed(1)}V)`);
   assert(rLarge.losses.pCdsSrRing > rSmall.losses.pCdsSrRing, `Larger Cds_sr increases ringing loss (${rSmall.losses.pCdsSrRing.toFixed(4)}W -> ${rLarge.losses.pCdsSrRing.toFixed(4)}W)`);
   assert(rLarge.waveforms.vDsSr.length === rLarge.waveforms.t.length && !rLarge.waveforms.vDsSr.some(Number.isNaN), `vDsSr waveform populated without NaN`);
+
+  // Verify Cstray removed: Ctotal == Cds1 + Cds2 + Cds_sr/N^2
+  const expectedCtot = rSmall.capacitances.cds1_pF + rSmall.capacitances.cds2_pF + rSmall.capacitances.cdReflected_pF;
+  assert(Math.abs(rSmall.capacitances.cTotal_pF - expectedCtot) < 1e-6, `Ctotal equals Cds1+Cds2+Cds_sr/N^2 with no Cstray (${rSmall.capacitances.cTotal_pF.toFixed(2)} pF)`);
+
+  // Verify expanded-context zoomTd21 (starts left of iLr=iLm ZCS & extends past S1 ON) and zoomTd12 (extends before S1 OFF & after S2 ON)
+  const z21 = rLarge.waveforms.zoomTd21;
+  const z12 = rLarge.waveforms.zoomTd12;
+  assert(z21 && z21.points.length > 100 && z21.tZcsRel !== null && z21.tStart < z21.tZcsRel - 100e-9 && z21.tEnd > z21.td + 150e-9,
+    `zoomTd21 covers left of iLr=iLm (${(z21.tStart * 1e9).toFixed(0)}ns < ZCS ${(z21.tZcsRel * 1e9).toFixed(0)}ns) through S1 ON (${(z21.td * 1e9).toFixed(0)}ns) to +${(z21.tEnd * 1e9).toFixed(0)}ns`);
+  assert(z12 && z12.points.length > 100 && z12.tStart < -100e-9 && z12.tEnd > z12.td + 180e-9,
+    `zoomTd12 covers before S1 OFF (${(z12.tStart * 1e9).toFixed(0)}ns) through S2 ON (${(z12.td * 1e9).toFixed(0)}ns) to +${(z12.tEnd * 1e9).toFixed(0)}ns`);
+  assert(!z21.points.some(p => Number.isNaN(p.vSw) || Number.isNaN(p.iLr)) && !z12.points.some(p => Number.isNaN(p.vSw) || Number.isNaN(p.iLr)),
+    `zoomTd21 and zoomTd12 contain no NaNs`);
 }
 
 if (!allPassed) {

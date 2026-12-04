@@ -238,54 +238,153 @@ export function drawDeadTimeSweepChart(canvas, sweep, currentTd21Ns, vin) {
 }
 
 /**
- * 2. Dead-Time Transition Zoom Chart (Dual-panel: td21 on left, td12 on right)
+ * 2. Expanded-Context Dead-Time Transition Zoom Chart
+ *    Left Panel:  td(S2 -> S1) from left of (iLr = iLm) ZCS point through td21 to past S1 turn-on
+ *    Right Panel: td(S1 -> S2) with generous pre-S1-OFF and post-S2-ON margins showing Cds_sr current drop
  */
-export function drawDeadTimeZoomChart(canvas, result, params) {
-  const { ctx, width, height } = setupHiDPI(canvas, 220);
+export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) {
+  const { ctx, width, height } = setupHiDPI(canvas, 268);
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
   const vin = result.opPoint.vin;
-  const gap = 28;
+  const gap = 26;
   const panelW = (width - gap) / 2;
 
-  const drawSubPanel = (xOff, title, sim, tdNs, isRising) => {
-    const pad = { top: 30, right: 44, bottom: 32, left: 44 };
+  // Compact top legend strip
+  const legendItems = [
+    { label: 'Vsw(t)', color: '#1D4ED8', dash: null, fill: false },
+    { label: 'iLr(t)', color: '#0D9488', dash: null, fill: false },
+    { label: 'iLm(t)', color: '#059669', dash: [4, 3], fill: false },
+    { label: '死區 td', color: 'rgba(217, 119, 6, 0.25)', dash: null, fill: true },
+    { label: 'iLm − iLr (Cds_sr/二次側)', color: 'rgba(13, 148, 136, 0.18)', dash: null, fill: true }
+  ];
+  let lx = 14;
+  ctx.font = `600 10px ${FONT_SANS}`;
+  ctx.textAlign = 'left';
+  for (const item of legendItems) {
+    if (item.fill) {
+      ctx.fillStyle = item.color;
+      ctx.fillRect(lx, 7, 14, 9);
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 0.6;
+      ctx.strokeRect(lx, 7, 14, 9);
+    } else {
+      ctx.save();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 2;
+      if (item.dash) ctx.setLineDash(item.dash);
+      ctx.beginPath();
+      ctx.moveTo(lx, 11.5);
+      ctx.lineTo(lx + 15, 11.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#334155';
+    ctx.fillText(item.label, lx + 19, 15);
+    lx += ctx.measureText(item.label).width + 32;
+  }
+
+  const fmtTimeNs = (tNs, spanNs) => {
+    if (Math.abs(tNs) < 0.5) return '0ns';
+    if (spanNs >= 1400) {
+      const us = tNs / 1000;
+      return `${us > 0 ? '+' : ''}${us.toFixed(2)}µs`;
+    }
+    return `${tNs > 0 ? '+' : ''}${Math.round(tNs)}ns`;
+  };
+
+  const drawMarker = (x, y0, ph, color, label, level = 0, x0, pw, dash = [4, 3]) => {
+    if (x < x0 - 1 || x > x0 + pw + 1) return;
+    drawGridLine(ctx, x, y0, x, y0 + ph, color, dash);
+    ctx.font = `600 9px ${FONT_MONO}`;
+    const tw = ctx.measureText(label).width + 7;
+    const tx = Math.min(x0 + pw - tw - 2, Math.max(x0 + 2, x - tw / 2));
+    const ty = level === 0 ? y0 + 4 : level === 1 ? y0 + ph - 18 : y0 + 21;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
+    ctx.fillRect(tx, ty, tw, 14);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(tx, ty, tw, 14);
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, tx + tw / 2, ty + 10);
+  };
+
+  const drawSubPanel = (panelIdx, xOff, title, rightBadge, zoomData, tdNs, isTd21) => {
+    const pad = { top: 44, right: 46, bottom: 34, left: 46 };
     const pw = panelW - pad.left - pad.right;
     const ph = height - pad.top - pad.bottom;
     const x0 = xOff + pad.left;
     const y0 = pad.top;
 
+    // Title & right badge
     ctx.fillStyle = '#0F172A';
-    ctx.font = `600 11.5px ${FONT_SANS}`;
+    ctx.font = `600 11px ${FONT_SANS}`;
     ctx.textAlign = 'left';
-    ctx.fillText(title, x0, 18);
+    ctx.fillText(title, x0, 35);
 
-    const trace = sim.trace || [];
-    if (trace.length < 2) return;
+    if (rightBadge) {
+      ctx.font = `600 9.5px ${FONT_MONO}`;
+      ctx.fillStyle = '#0F766E';
+      ctx.textAlign = 'right';
+      ctx.fillText(rightBadge, x0 + pw, 35);
+    }
 
-    const tMax = Math.max(tdNs * 1.35, trace[trace.length - 1].t * 1e9, 40);
-    const xScale = (tNs) => x0 + (tNs / tMax) * pw;
+    const pts = zoomData?.points || [];
+    if (pts.length < 2) return;
+
+    const tMinNs = zoomData.tStart * 1e9;
+    const tMaxNs = zoomData.tEnd * 1e9;
+    const spanNs = Math.max(20, tMaxNs - tMinNs);
+    const xScale = (tNs) => x0 + ((tNs - tMinNs) / spanNs) * pw;
     const yV = (v) => y0 + ph - (Math.max(0, Math.min(vin * 1.08, v)) / (vin * 1.08)) * ph;
 
-    const iMaxAbs = Math.max(0.5, ...trace.map(p => Math.abs(p.iLr))) * 1.25;
-    const yI = (iVal) => y0 + ph / 2 - (iVal / iMaxAbs) * (ph * 0.44);
+    let iMinVal = 0;
+    let iMaxVal = 0;
+    for (const p of pts) {
+      if (p.iLr < iMinVal) iMinVal = p.iLr;
+      if (p.iLm < iMinVal) iMinVal = p.iLm;
+      if (p.iLr > iMaxVal) iMaxVal = p.iLr;
+      if (p.iLm > iMaxVal) iMaxVal = p.iLm;
+    }
+    const iAbs = Math.max(0.5, Math.abs(iMinVal), Math.abs(iMaxVal)) * 1.22;
+    const yI = (iVal) => y0 + ph / 2 - (iVal / iAbs) * (ph * 0.44);
 
-    // Zero current reference
+    // Subtle gridlines
     drawGridLine(ctx, x0, y0 + ph / 2, x0 + pw, y0 + ph / 2, '#E2E8F0', [3, 3]);
-    // Vin ceiling
     drawGridLine(ctx, x0, yV(vin), x0 + pw, yV(vin), '#DBEAFE', [3, 3]);
 
     // Shaded active dead-time region [0, tdNs]
-    ctx.fillStyle = 'rgba(29, 78, 216, 0.05)';
-    ctx.fillRect(x0, y0, xScale(Math.min(tdNs, tMax)) - x0, ph);
+    const xTd0 = Math.max(x0, xScale(0));
+    const xTd1 = Math.min(x0 + pw, xScale(tdNs));
+    if (xTd1 > xTd0) {
+      ctx.fillStyle = 'rgba(217, 119, 6, 0.15)';
+      ctx.fillRect(xTd0, y0, xTd1 - xTd0, ph);
+    }
+
+    // Soft shaded gap where iLm > iLr (shows secondary conduction before ZCS / Cds_sr discharge after S1 OFF)
+    ctx.fillStyle = 'rgba(13, 148, 136, 0.14)';
+    ctx.beginPath();
+    pts.forEach((pt, idx) => {
+      const x = xScale(pt.t * 1e9);
+      const y = yI(pt.iLm);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    for (let idx = pts.length - 1; idx >= 0; idx--) {
+      const pt = pts[idx];
+      ctx.lineTo(xScale(pt.t * 1e9), yI(Math.min(pt.iLm, pt.iLr)));
+    }
+    ctx.closePath();
+    ctx.fill();
 
     // Vsw trace
     ctx.strokeStyle = '#1D4ED8';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
-    trace.forEach((pt, idx) => {
+    pts.forEach((pt, idx) => {
       const x = xScale(pt.t * 1e9);
       const y = yV(pt.vSw);
       if (idx === 0) ctx.moveTo(x, y);
@@ -293,28 +392,26 @@ export function drawDeadTimeZoomChart(canvas, result, params) {
     });
     ctx.stroke();
 
-    // iLm trace (dashed emerald — shows divergence from iLr due to Cds_sr discharge right after S1 OFF!)
-    if (trace[0].iLm !== undefined) {
-      ctx.save();
-      ctx.strokeStyle = '#059669';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      trace.forEach((pt, idx) => {
-        const x = xScale(pt.t * 1e9);
-        const y = yI(pt.iLm);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-      ctx.restore();
-    }
+    // iLm trace (dashed emerald)
+    ctx.save();
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    pts.forEach((pt, idx) => {
+      const x = xScale(pt.t * 1e9);
+      const y = yI(pt.iLm);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
 
-    // iLr trace
+    // iLr trace (solid teal)
     ctx.strokeStyle = '#0D9488';
     ctx.lineWidth = 2.0;
     ctx.beginPath();
-    trace.forEach((pt, idx) => {
+    pts.forEach((pt, idx) => {
       const x = xScale(pt.t * 1e9);
       const y = yI(pt.iLr);
       if (idx === 0) ctx.moveTo(x, y);
@@ -322,28 +419,56 @@ export function drawDeadTimeZoomChart(canvas, result, params) {
     });
     ctx.stroke();
 
-    // If S1->S2 panel, annotate instantaneous iLr drop due to Cds_sr discharge
-    if (!isRising && sim.iLrDropDuringTd12 !== undefined) {
-      const dropTxt = `Cds_sr 造成 ΔiLr = -${sim.iLrDropDuringTd12.toFixed(2)}A`;
-      ctx.font = `600 9.5px ${FONT_MONO}`;
-      ctx.fillStyle = '#0F766E';
-      ctx.textAlign = 'right';
-      ctx.fillText(dropTxt, x0 + pw - 2, 18);
+    // Event markers
+    if (isTd21) {
+      const xS1On = xScale(tdNs);
+      if (zoomData.tZcsRel !== null && zoomData.tZcsRel !== undefined) {
+        const xZcs = xScale(zoomData.tZcsRel * 1e9);
+        const zcsLevel = Math.abs(xS1On - xZcs) < 105 ? 2 : 0;
+        drawMarker(xZcs, y0, ph, '#7C3AED', 'iLr=iLm (ZCS)', zcsLevel, x0, pw, [3, 3]);
+      }
+      drawMarker(xScale(0), y0, ph, '#475569', 'S2 OFF', 1, x0, pw, [3, 3]);
+      drawMarker(xS1On, y0, ph, '#DC2626', `S1 ON (${tdNs}ns)`, 0, x0, pw, [4, 3]);
+    } else {
+      const xS2On = xScale(tdNs);
+      drawMarker(xScale(0), y0, ph, '#475569', 'S1 OFF', 1, x0, pw, [3, 3]);
+      if (zoomData.tSrOn !== null && zoomData.tSrOn !== undefined) {
+        const srNs = zoomData.tSrOn * 1e9;
+        const xSrOn = xScale(srNs);
+        drawMarker(xSrOn, y0, ph, '#0F766E', `SR ON (${Math.round(srNs)}ns)`, Math.abs(xSrOn - xS2On) < 95 ? 2 : 0, x0, pw, [2, 2]);
+      }
+      drawMarker(xS2On, y0, ph, '#DC2626', `S2 ON (${tdNs}ns)`, 0, x0, pw, [4, 3]);
     }
 
-    // Vertical marker at actual switch turn-on (t = td)
-    const tx = xScale(Math.min(tdNs, tMax));
-    drawGridLine(ctx, tx, y0, tx, y0 + ph, '#DC2626', [4, 3]);
-    const tagTxt = isRising ? `S1 ON (${tdNs}ns)` : `S2 ON (${tdNs}ns)`;
-    ctx.font = `600 9.5px ${FONT_MONO}`;
-    const tagW = ctx.measureText(tagTxt).width + 8;
-    const tagX = Math.min(x0 + pw - tagW - 2, Math.max(x0 + 2, tx - tagW / 2));
-    const tagY = y0 + ph - 20;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.fillRect(tagX, tagY, tagW, 15);
-    ctx.fillStyle = '#DC2626';
-    ctx.textAlign = 'center';
-    ctx.fillText(tagTxt, tagX + tagW / 2, tagY + 11);
+    // Hover crosshair readout (when hovering this subpanel)
+    if (hoverInfo && hoverInfo.panel === panelIdx) {
+      const frac = Math.max(0, Math.min(1, hoverInfo.frac));
+      const tHoverNs = tMinNs + frac * spanNs;
+      const hx = xScale(tHoverNs);
+      // Find nearest point
+      let best = pts[0];
+      let bestD = Infinity;
+      for (const p of pts) {
+        const d = Math.abs(p.t * 1e9 - tHoverNs);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      drawGridLine(ctx, hx, y0, hx, y0 + ph, '#0F172A', [2, 2]);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.beginPath(); ctx.arc(hx, yV(best.vSw), 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#0D9488';
+      ctx.beginPath(); ctx.arc(hx, yI(best.iLr), 3, 0, Math.PI * 2); ctx.fill();
+
+      const tipTxt = `t=${fmtTimeNs(best.t * 1e9, spanNs)} | Vsw=${best.vSw.toFixed(0)}V | iLr=${best.iLr.toFixed(2)}A | iLm=${best.iLm.toFixed(2)}A | iSec=${best.iSec.toFixed(2)}A`;
+      ctx.font = `600 9.5px ${FONT_MONO}`;
+      const tw = ctx.measureText(tipTxt).width + 10;
+      const tx = Math.min(x0 + pw - tw - 2, Math.max(x0 + 2, hx - tw / 2));
+      const ty = y0 + ph - 36;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.fillRect(tx, ty, tw, 17);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.textAlign = 'left';
+      ctx.fillText(tipTxt, tx + 5, ty + 11.5);
+    }
 
     // Y ticks
     ctx.font = `500 9.5px ${FONT_MONO}`;
@@ -354,16 +479,16 @@ export function drawDeadTimeZoomChart(canvas, result, params) {
 
     ctx.fillStyle = '#0D9488';
     ctx.textAlign = 'left';
-    ctx.fillText(`+${iMaxAbs.toFixed(1)}A`, x0 + pw + 4, y0 + 10);
+    ctx.fillText(`+${iAbs.toFixed(1)}A`, x0 + pw + 4, y0 + 10);
     ctx.fillText('0A', x0 + pw + 4, y0 + ph / 2 + 3);
-    ctx.fillText(`-${iMaxAbs.toFixed(1)}A`, x0 + pw + 4, y0 + ph - 2);
+    ctx.fillText(`-${iAbs.toFixed(1)}A`, x0 + pw + 4, y0 + ph - 2);
 
     // X ticks
     ctx.fillStyle = '#475569';
     ctx.textAlign = 'center';
     for (let j = 0; j <= 4; j++) {
-      const tTick = (j / 4) * tMax;
-      ctx.fillText(`${Math.round(tTick)}ns`, xScale(tTick), y0 + ph + 15);
+      const tTick = tMinNs + (j / 4) * spanNs;
+      ctx.fillText(fmtTimeNs(tTick, spanNs), xScale(tTick), y0 + ph + 15);
     }
 
     ctx.strokeStyle = '#CBD5E1';
@@ -371,8 +496,13 @@ export function drawDeadTimeZoomChart(canvas, result, params) {
     ctx.strokeRect(x0, y0, pw, ph);
   };
 
-  drawSubPanel(0, 'S2 → S1 死區轉態 (td21：Vsw 上升達成 S1 ZVS)', result.zvs.s1, params.td21_ns, true);
-  drawSubPanel(panelW + gap, 'S1 → S2 死區轉態 (td12：含 Cds_sr 放電)', result.zvs.s2, params.td12_ns, false);
+  const z21 = result.waveforms?.zoomTd21;
+  const z12 = result.waveforms?.zoomTd12;
+  const badge21 = z21 ? `Vds1_on=${z21.vDs1On.toFixed(0)}V` : '';
+  const badge12 = z12 ? `ΔiLr=-${z12.iLrDrop.toFixed(2)}A · 步階 ${z12.iSecStep.toFixed(1)}A` : '';
+
+  drawSubPanel(0, 0, 'td(S2→S1) 放大（iLr=iLm 左側 → S1 ON 後）', badge21, z21, params.td21_ns, true);
+  drawSubPanel(1, panelW + gap, 'td(S1→S2) 放大（S1 OFF 前 → S2 ON 後）', badge12, z12, params.td12_ns, false);
 }
 
 /**

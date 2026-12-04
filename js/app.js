@@ -64,7 +64,6 @@ const state = {
     rectDeratingPct: 80,
     tjRect: 85,
     coreId: 'eq25',
-    cStray: 15,
     rAcPri: 0.28,
     rAcSec: 0.012,
     esrCr: 0.025,
@@ -93,7 +92,6 @@ const state = {
     rAcSec: 0.012,
     esrCr: 0.025,
     esrCo: 0.018,
-    cStray: 15,
     td21_ns: 130,
     td12_ns: 50,
     swTech: 'gan',
@@ -118,7 +116,8 @@ const state = {
   lastEffCurves: null,
   lastZvsMatrix: null,
   lastPdoResults: null,
-  waveformHoverFrac: null
+  waveformHoverFrac: null,
+  dtZoomHover: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -253,7 +252,6 @@ function loadPreset(key) {
     rectDeratingPct: p.rectDeratingPct || 80,
     tjRect: p.tjRect,
     coreId: p.coreId,
-    cStray: p.cStray,
     rAcPri: p.rAcPri,
     rAcSec: p.rAcSec,
     esrCr: p.esrCr,
@@ -304,7 +302,6 @@ function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
     rAcSec: state.spec.rAcSec,
     esrCr: state.spec.esrCr,
     esrCo: state.spec.esrCo,
-    cStray: state.spec.cStray,
     td21_ns: chosen.td21_ns,
     td12_ns: chosen.td12_ns,
     swTech: state.spec.swTech,
@@ -588,7 +585,6 @@ function syncPage2UiFromState() {
   $('in-sw-vsd').value = a.sw1.vsd;
   $('in-sw-qrr').value = a.sw1.qrr;
   $('in-sw-tj').value = a.tjSwitch;
-  $('in-cstray').value = a.cStray;
 
   document.querySelectorAll('[data-rect-type]').forEach(b => b.classList.toggle('active', b.dataset.rectType === a.rectType));
   populateDeviceDropdown('select-rect-preset', RECTIFIER_LIBRARY[a.rectType], a.rectPresetId);
@@ -759,9 +755,10 @@ function renderPage2VisibleCharts() {
 
   if (state.activeTab === 'tab-waveforms') {
     drawSteadyStateWaveforms($('canvas-waveforms'), res, state.waveformHoverFrac);
+    drawDeadTimeZoomChart($('canvas-wf-dt-zoom'), res, state.actual, state.dtZoomHover);
   } else if (state.activeTab === 'tab-zvs') {
     drawDeadTimeSweepChart($('canvas-dt-sweep'), state.lastDtSweep, state.actual.td21_ns, res.opPoint.vin);
-    drawDeadTimeZoomChart($('canvas-dt-zoom'), res, state.actual);
+    drawDeadTimeZoomChart($('canvas-dt-zoom'), res, state.actual, state.dtZoomHover);
   } else if (state.activeTab === 'tab-losses') {
     drawLossBreakdownChart($('canvas-loss-bars'), res.losses);
     drawEfficiencyCurves($('canvas-eff-curves'), state.lastEffCurves);
@@ -819,8 +816,7 @@ function renderZvsTabDetails(res, params) {
   const segs = [
     { name: 'Cds1', val: cap.cds1_pF, color: '#1D4ED8' },
     { name: 'Cds2', val: cap.cds2_pF, color: '#3B82F6' },
-    { name: `${secCapName}/N²`, val: cap.cdReflected_pF, color: '#0D9488' },
-    { name: 'Cstray', val: cap.cStray_pF, color: '#94A3B8' }
+    { name: `${secCapName}/N²`, val: cap.cdReflected_pF, color: '#0D9488' }
   ];
 
   $('cap-bar-container').innerHTML = segs.map(s =>
@@ -1392,7 +1388,6 @@ function bindEvents() {
   bindP2Num('in-sw-vsd', v => { state.actual.sw1.vsd = v; state.actual.sw2.vsd = v; }, 0.3, 7);
   bindP2Num('in-sw-qrr', v => { state.actual.sw1.qrr = v; state.actual.sw2.qrr = v; }, 0, 3000);
   bindP2Num('in-sw-tj', v => { state.actual.tjSwitch = v; }, 25, 150);
-  bindP2Num('in-cstray', v => { state.actual.cStray = v; }, 0, 300);
 
   document.querySelectorAll('[data-rect-type]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1474,6 +1469,41 @@ function bindEvents() {
       drawSteadyStateWaveforms(wfCanvas, state.lastResult, null);
     }
   });
+
+  // Interactive hover crosshair on both Dead-Time Zoom canvases (Tab A & Tab B)
+  const bindDtZoomHover = (canvasEl, tabId) => {
+    if (!canvasEl) return;
+    canvasEl.addEventListener('mousemove', (e) => {
+      const rect = canvasEl.getBoundingClientRect();
+      const gap = 26;
+      const panelW = (rect.width - gap) / 2;
+      const padL = 46;
+      const padR = 46;
+      const pw = Math.max(1, panelW - padL - padR);
+      const x = e.clientX - rect.left;
+      let panel = null;
+      let frac = 0;
+      if (x >= padL && x <= panelW - padR) {
+        panel = 0;
+        frac = (x - padL) / pw;
+      } else if (x >= panelW + gap + padL && x <= rect.width - padR) {
+        panel = 1;
+        frac = (x - (panelW + gap + padL)) / pw;
+      }
+      state.dtZoomHover = panel !== null ? { panel, frac: Math.max(0, Math.min(1, frac)) } : null;
+      if (state.lastResult && state.activePage === 'page-verify' && state.activeTab === tabId) {
+        drawDeadTimeZoomChart(canvasEl, state.lastResult, state.actual, state.dtZoomHover);
+      }
+    });
+    canvasEl.addEventListener('mouseleave', () => {
+      state.dtZoomHover = null;
+      if (state.lastResult && state.activePage === 'page-verify' && state.activeTab === tabId) {
+        drawDeadTimeZoomChart(canvasEl, state.lastResult, state.actual, null);
+      }
+    });
+  };
+  bindDtZoomHover($('canvas-wf-dt-zoom'), 'tab-waveforms');
+  bindDtZoomHover($('canvas-dt-zoom'), 'tab-zvs');
 
   let resizeTimer;
   window.addEventListener('resize', () => {

@@ -37,7 +37,6 @@ export function computeEffectiveCapacitances(params) {
   const cds2Tr = params.sw2.coTr * 1e-12;
   const cds1Er = params.sw1.coEr * 1e-12;
   const cds2Er = params.sw2.coEr * 1e-12;
-  const cStray = (params.cStray || 0) * 1e-12;
   const cdSec = params.rect.cd * 1e-12;
   const cdReflected = cdSec / (N * N);
 
@@ -46,13 +45,12 @@ export function computeEffectiveCapacitances(params) {
     cds2Tr,
     cds1Er,
     cds2Er,
-    cStray,
     cdSec,
     cdReflected,
-    cHbTr: cds1Tr + cds2Tr + cStray,
-    cHbEr: cds1Er + cds2Er + cStray,
-    cTotalTr: cds1Tr + cds2Tr + cStray + cdReflected,
-    cTotalEr: cds1Er + cds2Er + cStray + cdReflected
+    cHbTr: cds1Tr + cds2Tr,
+    cHbEr: cds1Er + cds2Er,
+    cTotalTr: cds1Tr + cds2Tr + cdReflected,
+    cTotalEr: cds1Er + cds2Er + cdReflected
   };
 }
 
@@ -93,16 +91,15 @@ export function synthesizeDesign(spec) {
   const dNom = Math.min(0.72, (vroMax * (1 + lrLmRatio)) / vinNom);
   const dMinVinMax = Math.min(0.72, (vroMax * (1 + lrLmRatio)) / vinMax);
 
-  // 2. Effective capacitances (explicitly incorporating Cds1, Cds2, Cstray, and Cds_sr/N^2!)
+  // 2. Effective capacitances (explicitly incorporating Cds1, Cds2, and Cds_sr/N^2)
   const caps = computeEffectiveCapacitances({
     N,
     sw1: spec.sw1,
     sw2: spec.sw2,
-    rect: spec.rect,
-    cStray: spec.cStray
+    rect: spec.rect
   });
 
-  // Size Lm so negative magnetizing current overcomes Cds1 + Cds2 + Cstray + Cds_sr/N^2 at Vin_max
+  // Size Lm so negative magnetizing current overcomes Cds1 + Cds2 + Cds_sr/N^2 at Vin_max
   const iLmAvgMax = ioAtVoMax / N;
   const vCrMinEst = vroMax * 0.80;
   let Lm = (vroMax * (1 - dNom)) / (2 * fsNom * (iLmAvgMax + (spec.zvsMarginI || 0.4)));
@@ -195,7 +192,7 @@ export function synthesizeDesign(spec) {
 
 /**
  * Simulate dead-time transition S2 -> S1 (td21) using fine-step RK2 integration.
- * Explicitly accounts for Cds1 + Cds2 + Cstray + Cds_sr/N^2 and tracks clamping current for ringing analysis.
+ * Explicitly accounts for Cds1 + Cds2 + Cds_sr/N^2 and tracks clamping current for ringing analysis.
  */
 export function simulateDeadTime21({
   td, vin, vro, Lm, Lr, vCr, iLr0, iLm0, secConducting0,
@@ -395,7 +392,7 @@ export function simulateDeadTime21({
 /**
  * Exact 5-state coupled ODE simulation immediately after S1 turns OFF (during td12 and into S2 ON
  * until Cds_sr finishes discharging to 0V / vp reaches -vro):
- *   States: vSw (on C_hb = Cds1+Cds2+Cstray), iLr (in Lr), iLm (in Lm), vp (on Cds_sr/N^2), vCr (on Cr)
+ *   States: vSw (on C_hb = Cds1+Cds2), iLr (in Lr), iLm (in Lm), vp (on Cds_sr/N^2), vCr (on Cr)
  *
  * Captures the true physical impact of Cds_sr right after S1 OFF:
  *  - Because Cds_sr holds vp positive while Vsw plunges to 0V, Lr sees -(vp + vCr) and iLr drops sharply below iLm!
@@ -1440,6 +1437,191 @@ export function solveOperatingPoint(params, opPoint = {}) {
     pushPt(ton1 + td12 + ton2 + tLocal, vSw, iLr, iLm, 0, res.Vc3, vDsSr, 0, 0);
   }
 
+  // --- Expanded-Context Dead-Time Zoom Traces ---
+  // 1) td(S2->S1): from left of (iLr = iLm) ZCS point through td21 to past S1 turn-on
+  // 2) td(S1->S2): with generous pre-S1-OFF and post-S2-ON margins showing Cds_sr current drop
+  if (waveforms) {
+    const evalSeg1Pt = (tau) => {
+      const c = Math.cos(w1 * tau);
+      const s = Math.sin(w1 * tau);
+      const iLm = I0 * c + ((vin - Vc0) / Z1) * s;
+      const vCr = vin - (vin - Vc0) * c + I0 * Z1 * s;
+      const env1 = Math.exp(-zetaRing * wRing * tau);
+      const cosR1 = Math.cos(wdRing * tau);
+      const sinR1 = Math.sin(wdRing * tau);
+      const vpEq = (vin - vCr) * kM;
+      const vpRing = env1 * (-dvp1 * cosR1 + (iCap1 * zRing - (zetaRing * dvp1) / Math.sqrt(1 - zetaRing * zetaRing)) * sinR1);
+      const diLrRing = env1 * ((dvp1 / zRing) * sinR1 + iCap1 * cosR1);
+      const iLr = iLm + diLrRing;
+      const vDsSr = Math.max(0, vo + (vpEq + vpRing) / N);
+      return { vSw: vin, iLr, iLm, iSec: 0, vDsSr };
+    };
+
+    const evalSeg3bPt = (tau) => {
+      let iLr, iLm, vCr, iSec, vDsSr;
+      if (tDip > 0 && tau < tDip) {
+        const cw = Math.cos(wr * tau);
+        const sw = Math.sin(wr * tau);
+        iLm = res.I2_m - (vro / Lm) * tau;
+        iLr = res.I2_r * cw + ((vro - res.Vc2) / Zr) * sw;
+        vCr = vro - (vro - res.Vc2) * cw + res.I2_r * Zr * sw;
+        iSec = Math.max(0, N * (iLm - iLr));
+        vDsSr = 0;
+      } else if (!res.secConducted || tau < tDip + tauStart) {
+        const u = Math.max(0, tau - tDip);
+        const iAvg2 = 0.5 * (res.I2d_m + res.I2d_r);
+        const cu = Math.cos(w1 * u);
+        const su = Math.sin(w1 * u);
+        iLm = iAvg2 * cu - (res.Vc2d / Z1) * su;
+        iLr = iLm;
+        vCr = res.Vc2d * cu + iAvg2 * Z1 * su;
+        iSec = 0;
+        vDsSr = Math.max(0, vo - (vCr * kM) / N);
+      } else if (tau <= tDip + tauStart + tc) {
+        const u = tau - (tDip + tauStart);
+        const cw = Math.cos(wr * u);
+        const sw = Math.sin(wr * u);
+        iLm = res.I2s_m - (vro / Lm) * u;
+        iLr = res.I2s_r * cw + ((vro - res.Vc2s) / Zr) * sw;
+        vCr = vro - (vro - res.Vc2s) * cw + res.I2s_r * Zr * sw;
+        iSec = Math.max(0, N * (iLm - iLr));
+        vDsSr = 0;
+      } else {
+        const u = tau - (tDip + tauStart + tc);
+        const cu = Math.cos(w1 * u);
+        const su = Math.sin(w1 * u);
+        iLm = iLmTc * cu - (vCrTc / Z1) * su;
+        vCr = vCrTc * cu + iLmTc * Z1 * su;
+        iSec = 0;
+        const env2 = Math.exp(-zetaRing * wRing * u);
+        const vpEq2 = -vCr * kM;
+        const vpRing2 = -dvpZcs * env2 * Math.cos(wdRing * u);
+        const diLrRing2 = (dvpZcs / zRing) * env2 * Math.sin(wdRing * u);
+        iLr = iLm + diLrRing2;
+        vDsSr = Math.max(0, vo + (vpEq2 + vpRing2) / N);
+      }
+      return { vSw: 0, iLr, iLm, iSec, vDsSr };
+    };
+
+    const interpTrace = (tr, tLocal) => {
+      if (!tr || tr.length < 2) return null;
+      if (tLocal <= tr[0].t) return tr[0];
+      const last = tr[tr.length - 1];
+      if (tLocal >= last.t) return last;
+      let lo = 0, hi = tr.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (tr[mid].t <= tLocal) lo = mid;
+        else hi = mid;
+      }
+      const a = tr[lo], b = tr[hi];
+      const f = (tLocal - a.t) / Math.max(1e-15, b.t - a.t);
+      return {
+        vSw: a.vSw + f * (b.vSw - a.vSw),
+        iLr: a.iLr + f * (b.iLr - a.iLr),
+        iLm: a.iLm + f * (b.iLm - a.iLm),
+        iSecFwd: (a.iSecFwd || 0) + f * ((b.iSecFwd || 0) - (a.iSecFwd || 0)),
+        vDsSr: (a.vDsSr || 0) + f * ((b.vDsSr || 0) - (a.vDsSr || 0))
+      };
+    };
+
+    // --- Zoom Window 1: td(S2 -> S1) ---
+    const hasZcs21 = res.secConducted && res.secReachedZcs;
+    const tPostZcs = hasZcs21 ? Math.max(0, remAfterExtra - (tDip + tauStart + tc)) : 0;
+    const preMargin21 = hasZcs21
+      ? Math.max(200e-9, Math.min(0.80e-6, tc * 0.16))
+      : Math.max(260e-9, td21 * 1.8);
+    const tStart21 = -Math.min(remAfterExtra, tPostZcs + preMargin21);
+    const postMargin21 = Math.min(ton1 * 0.45, Math.max(240e-9, td21 * 1.45));
+    const tEnd21 = td21 + postMargin21;
+    const pts21 = [];
+
+    const nPre21 = 96;
+    for (let i = 0; i <= nPre21; i++) {
+      const tRel = tStart21 + (i / nPre21) * (0 - tStart21);
+      const tau = Math.max(0, Math.min(remAfterExtra, remAfterExtra + tRel));
+      const p = evalSeg3bPt(tau);
+      pts21.push({ t: tRel, vSw: p.vSw, iLr: p.iLr, iLm: p.iLm, iSec: p.iSec, vDsSr: p.vDsSr });
+    }
+    const nDt21 = 72;
+    for (let i = 1; i <= nDt21; i++) {
+      const tRel = (i / nDt21) * td21;
+      const trPt = interpTrace(dt21Sim.trace, tRel);
+      const vSw = trPt ? trPt.vSw : dt21Sim.vSwAtTd * (i / nDt21);
+      const iLr = trPt ? trPt.iLr : res.I3_r;
+      const iLm = trPt ? trPt.iLm : res.I3_m;
+      const iSec = Math.max(0, N * (iLm - iLr));
+      const vDsSr = Math.max(0, vo + ((vSw - res.Vc3) * kM) / N);
+      pts21.push({ t: tRel, vSw, iLr, iLm, iSec, vDsSr });
+    }
+    const nPost21 = 72;
+    for (let i = 0; i <= nPost21; i++) {
+      const tau = (i / nPost21) * postMargin21;
+      const tRel = td21 + tau;
+      const p = evalSeg1Pt(tau);
+      pts21.push({ t: tRel, vSw: p.vSw, iLr: p.iLr, iLm: p.iLm, iSec: p.iSec, vDsSr: p.vDsSr });
+    }
+    waveforms.zoomTd21 = {
+      tStart: tStart21,
+      tEnd: tEnd21,
+      td: td21,
+      tZcsRel: hasZcs21 ? -tPostZcs : null,
+      tdMin: dt21Sim.tdMin,
+      tdMax: dt21Sim.tdMax,
+      vDs1On: dt21Sim.vDs1On,
+      points: pts21
+    };
+
+    // --- Zoom Window 2: td(S1 -> S2) ---
+    const preMargin12 = Math.min(ton1 * 0.40, Math.max(150e-9, td12 * 2.2));
+    const tStart12 = -preMargin12;
+    const postMargin12 = Math.min(ton2 * 0.35, Math.max(260e-9, td12 * 3.5, tExtraS2 + 180e-9));
+    const tEnd12 = td12 + postMargin12;
+    const pts12 = [];
+
+    const nPre12 = 60;
+    for (let i = 0; i <= nPre12; i++) {
+      const tRel = tStart12 + (i / nPre12) * (0 - tStart12);
+      const tau = Math.max(0, Math.min(ton1, ton1 + tRel));
+      const p = evalSeg1Pt(tau);
+      pts12.push({ t: tRel, vSw: p.vSw, iLr: p.iLr, iLm: p.iLm, iSec: p.iSec, vDsSr: p.vDsSr });
+    }
+    const dt12Span = td12 + tExtraS2;
+    const nDt12 = 88;
+    for (let i = 1; i <= nDt12; i++) {
+      const tRel = (i / nDt12) * dt12Span;
+      const trPt = interpTrace(dt12Sim.trace, tRel) || sampleDt12Trace(tRel);
+      pts12.push({
+        t: tRel,
+        vSw: tRel >= td12 ? 0 : trPt.vSw,
+        iLr: trPt.iLr,
+        iLm: trPt.iLm,
+        iSec: trPt.iSecFwd || 0,
+        vDsSr: trPt.vDsSr || 0
+      });
+    }
+    const postRem12 = Math.max(0, tEnd12 - dt12Span);
+    const nPost12 = 80;
+    if (postRem12 > 1e-11) {
+      for (let i = 1; i <= nPost12; i++) {
+        const tau = (i / nPost12) * postRem12;
+        const tRel = dt12Span + tau;
+        const p = evalSeg3bPt(tau);
+        pts12.push({ t: tRel, vSw: 0, iLr: p.iLr, iLm: p.iLm, iSec: p.iSec, vDsSr: p.vDsSr });
+      }
+    }
+    waveforms.zoomTd12 = {
+      tStart: tStart12,
+      tEnd: tEnd12,
+      td: td12,
+      tSrOn: dt12Sim.tSrOn,
+      iLrDrop: dt12Sim.iLrDropDuringTd12,
+      iSecStep: dt12Sim.iSecStepAtSrOn,
+      vDs2On: dt12Sim.vDs2On,
+      points: pts12
+    };
+  }
+
   const iS1Rms = Math.sqrt(sumS1Sq / Ts);
   const iS2Rms = Math.sqrt(sumS2Sq / Ts);
   const iPriRms = Math.sqrt(sumPriSq / Ts);
@@ -1610,7 +1792,6 @@ export function solveOperatingPoint(params, opPoint = {}) {
     capacitances: {
       cds1_pF: params.sw1.coTr,
       cds2_pF: params.sw2.coTr,
-      cStray_pF: params.cStray || 0,
       cdSec_pF: params.rect.cd,
       cdReflected_pF: caps.cdReflected * 1e12,
       cTotal_pF: caps.cTotalTr * 1e12,

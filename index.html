@@ -289,7 +289,7 @@
           <div class="schematic-card">
             <div class="schematic-header">
               <span class="schematic-title">最佳化設計電路架構預覽（Vin_nom 滿載工況）</span>
-              <span class="schematic-hint">顯示理論最佳化合成之 N、Lm、Lr、Cr、Co 與 Dead Time</span>
+              <span class="schematic-hint">滑鼠移近任一零件可即時查看該零件相關計算值（對稱變壓器架構）</span>
             </div>
             <div id="p1-schematic-container" class="schematic-body"></div>
           </div>
@@ -325,7 +325,7 @@
       <section class="schematic-card" aria-label="實選零件 AHB 電路架構圖">
         <div class="schematic-header">
           <span class="schematic-title">實選零件 AHB Flyback 電路架構（即時標註實際參數與 ZVS 狀態）</span>
-          <span class="schematic-hint">點擊電路元件區塊可快速跳至左側對應之實際零件輸入欄位</span>
+          <span class="schematic-hint">滑鼠移近任一零件可即時顯示計算值；點擊零件可跳至左側對應參數欄位</span>
         </div>
         <div id="p2-schematic-container" class="schematic-body"></div>
       </section>
@@ -503,11 +503,6 @@
                   <input id="in-sw-tj" type="number" step="5" min="25" max="150" />
                 </div>
               </div>
-
-              <div class="field">
-                <label for="in-cstray">變壓器繞組與 PCB 雜散電容 Cstray <span class="unit">pF</span></label>
-                <input id="in-cstray" type="number" step="2" min="0" max="200" />
-              </div>
             </div>
           </details>
 
@@ -656,6 +651,16 @@
                 </div>
               </div>
 
+              <div class="panel-block">
+                <div class="block-head">
+                  <h2>死區轉態放大波形（左：td(S2→S1) 由 iLr=iLm 左側至 S1 ON 後 ｜ 右：td(S1→S2) 前後展開）</h2>
+                  <span class="block-desc">移動滑鼠可於左右放大視窗即時讀取 Vsw、iLr、iLm、iSec 數值</span>
+                </div>
+                <div class="chart-box">
+                  <canvas id="canvas-wf-dt-zoom" style="cursor:crosshair;"></canvas>
+                </div>
+              </div>
+
               <div class="vc-grid">
                 <div class="panel-block">
                   <div class="block-head">
@@ -690,11 +695,11 @@
 
               <div class="panel-block">
                 <div class="block-head">
-                  <h2>死區時間轉態放大波形（計入 Cds1 + Cds2 + 雜散 + Cds_sr/N² 耦合放電）</h2>
-                  <span class="block-desc">藍色：Vsw(t) ｜ 藍綠實線：iLr(t) ｜ 綠虛線：iLm(t)（與 iLr 差值即 Cds_sr 放電抽流）｜ 紅虛線：開關導通</span>
+                  <h2>死區時間轉態放大波形（計入 Cds1 + Cds2 + Cds_sr/N² 耦合放電）</h2>
+                  <span class="block-desc">左：iLr=iLm 左側至 S1 ON 後 ｜ 右：S1 OFF 前至 S2 ON 後（移動滑鼠可即時讀值）</span>
                 </div>
                 <div class="chart-box">
-                  <canvas id="canvas-dt-zoom"></canvas>
+                  <canvas id="canvas-dt-zoom" style="cursor:crosshair;"></canvas>
                 </div>
               </div>
 
