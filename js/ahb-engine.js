@@ -393,56 +393,102 @@ export function simulateDeadTime21({
 }
 
 /**
- * Simulate dead-time transition S1 -> S2 (td12).
- * Positive Im_pk discharges Vsw from Vin down to 0 through Cds1 + Cds2 + Cstray + Cds_sr/N^2.
+ * Exact 5-state coupled ODE simulation immediately after S1 turns OFF (during td12 and into S2 ON
+ * until Cds_sr finishes discharging to 0V / vp reaches -vro):
+ *   States: vSw (on C_hb = Cds1+Cds2+Cstray), iLr (in Lr), iLm (in Lm), vp (on Cds_sr/N^2), vCr (on Cr)
+ *
+ * Captures the true physical impact of Cds_sr right after S1 OFF:
+ *  - Because Cds_sr holds vp positive while Vsw plunges to 0V, Lr sees -(vp + vCr) and iLr drops sharply below iLm!
+ *  - The gap (iLm - iLr) is the exact reflected Cds_sr discharge current.
+ *  - Once vp hits -vro (Vds_sr = 0V), secondary SR/diode turns on with instantaneous current step N*(iLm - iLr).
  */
 export function simulateDeadTime12({
-  td, vin, Lm, Lr, vCr, iLr0, cTotalTr, vsd2, recordTrace = false
+  td, vin, vro, Lm, Lr, Cr, N, vCr, iLr0, cHbTr, cdReflected, vsd2,
+  maxExtraS2 = 350e-9, recordTrace = false
 }) {
   const Ltot = Lm + Lr;
-  const maxSearch = Math.max(td * 1.5, 0.9e-6);
-  const steps = Math.max(180, Math.min(600, Math.ceil(maxSearch / 2e-9)));
-  const dt = maxSearch / steps;
+  const cSecPri = Math.max(1.5e-12, cdReflected || 1.5e-12);
+  const wSec = 1 / Math.sqrt(Lr * cSecPri);
+
+  // Adaptive RK2 timestep guaranteeing unconditional stability even for small Cds_sr
+  const dtRaw = Math.min(1.5e-9, 0.28 / wSec, td / 40);
+  const dt = Math.max(0.25e-9, dtRaw);
+
+  const searchHorizon = Math.max(td * 1.45, td + maxExtraS2, 0.65e-6);
+  const maxSteps = Math.min(2400, Math.ceil(searchHorizon / dt));
 
   let vSw = vin;
   let iLr = iLr0;
+  let iLm = iLr0;
+  let vp = (vin - vCr) * (Lm / Ltot); // initial primary winding voltage across Cds_sr'
+  let vc = vCr;
+
   let tdMin = null;
   let tdMax = null;
-  let bodyDiodeActive = false;
+  let tSrOn = null;
+  let s2BodyDiodeActive = false;
+  let s2SwitchForcedOn = false;
+  let srClamped = false;
   let reachedZvsEver = false;
   let vSwMinEver = vin;
 
+  // Captured state right at t = td (S2 gate turn-on instant)
   let capturedAtTd = false;
   let vSwAtTd = vin;
   let iLrAtTd = iLr0;
+  let iLmAtTd = iLr0;
+  let vpAtTd = vp;
+  let vCrAtTd = vCr;
   let dtCondEnergyAtTd = 0;
   let dtCondTimeAtTd = 0;
   let iBodyDiodePeakAtTd = 0;
   let zvsStatusAtTd = 'hard';
   let lostZvsByOvershoot = false;
 
+  // Captured handoff state when BOTH t >= td AND srClamped (start of analytical S2 ON resonant conduction)
+  let handoffCaptured = false;
+  let handoffState = {
+    tExtraS2: 0,
+    iLm: iLr0,
+    iLr: iLr0,
+    vCr: vCr,
+    iSecStepAtSrOn: 0
+  };
+  let iSecStepAtSrOn = 0;
+
   const trace = recordTrace ? [] : null;
+  const traceLimitT = Math.max(td * 1.4, td + 140e-9);
   let condEnergy = 0;
   let condTime = 0;
   let bodyPeak = 0;
+  let qSecPreTd = 0; // secondary forward charge delivered if SR turns on before td12 ends
 
-  for (let k = 0; k <= steps; k++) {
+  const voRef = Math.max(0, vro / N);
+
+  for (let k = 0; k <= maxSteps; k++) {
     const t = k * dt;
 
-    if (recordTrace && t <= Math.max(td * 1.4, (tdMin || td) * 1.35) + dt) {
-      trace.push({ t, vSw, iLr, bodyDiodeActive });
+    if (recordTrace && t <= traceLimitT + dt) {
+      const iSecWinding = N * Math.max(0, iLm - iLr);
+      const iSecFwd = srClamped ? iSecWinding : 0;
+      const vDsSr = Math.max(0, voRef + vp / N);
+      trace.push({ t, vSw, iLr, iLm, vp, vCr: vc, vDsSr, iSecFwd, iSecWinding, srClamped, bodyDiodeActive: s2BodyDiodeActive });
     }
 
     if (!capturedAtTd && t >= td) {
       capturedAtTd = true;
       vSwAtTd = vSw;
       iLrAtTd = iLr;
+      iLmAtTd = iLm;
+      vpAtTd = vp;
+      vCrAtTd = vc;
       dtCondEnergyAtTd = condEnergy;
       dtCondTimeAtTd = condTime;
       iBodyDiodePeakAtTd = bodyPeak;
 
-      if (vSwAtTd <= 1.5 && bodyDiodeActive) {
-        zvsStatusAtTd = 'full';
+      if (vSwAtTd <= 1.5 && (s2BodyDiodeActive || reachedZvsEver)) {
+        zvsStatusAtTd = (tdMax !== null && td > tdMax) ? (vSwAtTd < vin * 0.45 ? 'partial' : 'hard') : 'full';
+        if (tdMax !== null && td > tdMax) lostZvsByOvershoot = true;
       } else if (reachedZvsEver && tdMax !== null && td > tdMax) {
         zvsStatusAtTd = vSwAtTd < vin * 0.45 ? 'partial' : 'hard';
         lostZvsByOvershoot = true;
@@ -451,48 +497,105 @@ export function simulateDeadTime12({
       } else {
         zvsStatusAtTd = 'hard';
       }
+
+      // Now S2 MOSFET turns ON, forcing vSw = 0 for any remaining Cds_sr discharge
+      s2SwitchForcedOn = true;
+      vSw = 0;
     }
 
-    if (k === steps) break;
+    if (capturedAtTd && !handoffCaptured && (srClamped || t >= td + maxExtraS2)) {
+      handoffCaptured = true;
+      handoffState = {
+        tExtraS2: Math.max(0, t - td),
+        iLm,
+        iLr,
+        vCr: vc,
+        iSecStepAtSrOn
+      };
+    }
 
-    if (bodyDiodeActive) {
-      vSw = 0;
-      const di = (-vCr / Ltot) * dt;
-      const iNext = iLr + di;
-      const iAvg = Math.abs(0.5 * (iLr + Math.max(0, iNext)));
-      condEnergy += vsd2 * iAvg * dt;
+    // Stop early once we have both td capture, handoff, tdMax (or horizon), and trace
+    if (capturedAtTd && handoffCaptured && (!recordTrace || t > traceLimitT) && (tdMax !== null || t >= Math.max(td * 1.4, 380e-9))) {
+      break;
+    }
+
+    if (k === maxSteps) break;
+
+    const vSwFixedZero = s2BodyDiodeActive || s2SwitchForcedOn;
+
+    // Track body diode conduction energy during dead time (before td)
+    if (!capturedAtTd && s2BodyDiodeActive) {
+      const iPos = Math.max(0, iLr);
+      condEnergy += vsd2 * iPos * dt;
       condTime += dt;
-      if (Math.abs(iLr) > bodyPeak) bodyPeak = Math.abs(iLr);
+      if (iPos > bodyPeak) bodyPeak = iPos;
+    }
 
-      if (iNext <= 0) {
-        const frac = Math.abs(iLr) / Math.max(1e-12, Math.abs(di));
-        if (tdMax === null) tdMax = t + frac * dt;
-        bodyDiodeActive = false;
-        iLr = Math.min(0, iNext);
-      } else {
-        iLr = iNext;
-      }
-    } else {
-      const dv1 = -iLr / cTotalTr;
-      const di1 = (vSw - vCr) / Ltot;
+    // Track any secondary forward current during dead time (after SR clamps before td)
+    if (srClamped && !handoffCaptured) {
+      qSecPreTd += Math.max(0, iLm - iLr) * dt;
+    }
 
-      const vMid = vSw + 0.5 * dt * dv1;
-      const iMid = iLr + 0.5 * dt * di1;
+    // RK2 step on coupled 5-state system
+    const evalDeriv = (vs, ir, im, v_p, v_c) => {
+      const dvs = vSwFixedZero ? 0 : (-ir / cHbTr);
+      const dir = (vs - v_p - v_c) / Lr;
+      const dim = v_p / Lm;
+      const dvp = srClamped ? 0 : ((ir - im) / cSecPri);
+      const dvc = ir / Cr;
+      return [dvs, dir, dim, dvp, dvc];
+    };
 
-      const dv2 = -iMid / cTotalTr;
-      const di2 = (vMid - vCr) / Ltot;
+    const k1 = evalDeriv(vSw, iLr, iLm, vp, vc);
+    const vsMid = vSwFixedZero ? 0 : Math.max(0, Math.min(vin, vSw + 0.5 * dt * k1[0]));
+    const irMid = iLr + 0.5 * dt * k1[1];
+    const imMid = iLm + 0.5 * dt * k1[2];
+    const vpMid = srClamped ? -vro : Math.max(-vro, vp + 0.5 * dt * k1[3]);
+    const vcMid = vc + 0.5 * dt * k1[4];
 
-      vSw = vSw + dt * dv2;
-      iLr = iLr + dt * di2;
+    const k2 = evalDeriv(vsMid, irMid, imMid, vpMid, vcMid);
+    const vSwNext = vSwFixedZero ? 0 : (vSw + dt * k2[0]);
+    const iLrNext = iLr + dt * k2[1];
+    const iLmNext = iLm + dt * k2[2];
+    const vpNext = srClamped ? -vro : (vp + dt * k2[3]);
+    const vcNext = vc + dt * k2[4];
 
-      if (vSw <= 0) {
+    // Check S2 body diode clamping (before td)
+    if (!s2SwitchForcedOn) {
+      if (!s2BodyDiodeActive && vSwNext <= 0) {
         vSw = 0;
         if (tdMin === null) tdMin = t + dt;
         reachedZvsEver = true;
-        if (iLr > 0) bodyDiodeActive = true;
-      } else if (vSw > vin) {
-        vSw = vin;
+        if (iLrNext > 0) s2BodyDiodeActive = true;
+      } else if (s2BodyDiodeActive && iLrNext <= 0) {
+        // S2 body diode current crossed zero -> turns off
+        if (tdMax === null) {
+          const frac = Math.max(0, iLr) / Math.max(1e-12, iLr - iLrNext);
+          tdMax = t + frac * dt;
+        }
+        s2BodyDiodeActive = false;
+        vSw = Math.max(0, vSwNext);
+      } else {
+        vSw = Math.max(0, Math.min(vin, vSwNext));
       }
+    } else {
+      vSw = 0;
+    }
+
+    iLr = iLrNext;
+    iLm = iLmNext;
+    vc = vcNext;
+
+    // Check SR / Diode turn-on clamp (vp <= -vro => Vds_sr = 0V)
+    if (!srClamped && vpNext <= -vro) {
+      vp = -vro;
+      srClamped = true;
+      tSrOn = t + dt;
+      iSecStepAtSrOn = N * Math.max(0, iLm - iLr);
+    } else if (!srClamped) {
+      vp = vpNext;
+    } else {
+      vp = -vro;
     }
 
     if (vSw < vSwMinEver) vSwMinEver = vSw;
@@ -508,6 +611,14 @@ export function simulateDeadTime12({
     vSwAtTd,
     vDs2On: Math.max(0, vSwAtTd),
     iLrAtTd,
+    iLmAtTd,
+    vpAtTd,
+    vCrAtTd,
+    iLrDropDuringTd12: iLr0 - iLrAtTd,
+    tSrOn,
+    iSecStepAtSrOn,
+    qSecPreTd,
+    handoffState,
     dtCondEnergy: dtCondEnergyAtTd,
     dtCondTime: dtCondTimeAtTd,
     iBodyDiodePeak: iBodyDiodePeakAtTd,
@@ -523,10 +634,161 @@ export function simulateDeadTime12({
 }
 
 /**
- * Exact piecewise-analytical evaluation of one AHB Flyback switching cycle
- * for given (I0, Vc0, D) at fixed Ts.
+ * Fast lightweight post-S1-off coupled 5-state step for use inside evaluateCycle's Newton solver.
+ * Computes exact (I2_m, I2_r, Vc2, tExtraS2, qSecPreTd) after Cds_sr finishes discharging!
  */
-function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) {
+function fastPostS1Off({ vin, vro, Lm, Lr, Cr, td12, cHbTr, cdReflected, I1, Vc1, maxExtraS2 }) {
+  const Ltot = Lm + Lr;
+  const cSecPri = Math.max(1.5e-12, cdReflected || 1.5e-12);
+  const wSec = 1 / Math.sqrt(Lr * cSecPri);
+  const dtTarget = Math.max(0.35e-9, Math.min(2.0e-9, 0.28 / wSec));
+  const nTd = Math.min(240, Math.max(24, Math.ceil(td12 / dtTarget)));
+  const dt = td12 / nTd;
+  const nExtraMax = Math.min(360, Math.ceil(maxExtraS2 / dt));
+
+  let vSw = vin;
+  let iLr = I1;
+  let iLm = I1;
+  let vp = (vin - Vc1) * (Lm / Ltot);
+  let vc = Vc1;
+  let vSwZero = false;
+  let srClamped = false;
+  let qSecPre = 0;
+
+  const rk2Step = (h) => {
+    if (h <= 1e-15) return;
+    const dvs1 = vSwZero ? 0 : (-iLr / cHbTr);
+    const dir1 = (vSw - vp - vc) / Lr;
+    const dim1 = vp / Lm;
+    const dvp1 = srClamped ? 0 : ((iLr - iLm) / cSecPri);
+    const dvc1 = iLr / Cr;
+
+    const vsM = vSwZero ? 0 : Math.max(0, vSw + 0.5 * h * dvs1);
+    const irM = iLr + 0.5 * h * dir1;
+    const imM = iLm + 0.5 * h * dim1;
+    const vpM = srClamped ? -vro : Math.max(-vro, vp + 0.5 * h * dvp1);
+    const vcM = vc + 0.5 * h * dvc1;
+
+    const dvs2 = vSwZero ? 0 : (-irM / cHbTr);
+    const dir2 = (vsM - vpM - vcM) / Lr;
+    const dim2 = vpM / Lm;
+    const dvp2 = srClamped ? 0 : ((irM - imM) / cSecPri);
+    const dvc2 = irM / Cr;
+
+    const vSwNext = vSwZero ? 0 : (vSw + h * dvs2);
+    const iLrNext = iLr + h * dir2;
+    const iLmNext = iLm + h * dim2;
+    const vpNext = srClamped ? -vro : (vp + h * dvp2);
+    const vcNext = vc + h * dvc2;
+
+    // Detect smooth fractional crossing of vSw -> 0 or vp -> -vro within step h
+    let fSw = 2;
+    let fSr = 2;
+    if (!vSwZero && vSwNext <= 0 && vSw > 0) {
+      fSw = vSw / Math.max(1e-12, vSw - vSwNext);
+    }
+    if (!srClamped && vpNext <= -vro && vp > -vro) {
+      fSr = (vp + vro) / Math.max(1e-12, vp - vpNext);
+    }
+
+    if (fSw < 1 || fSr < 1) {
+      const fMin = Math.min(1, Math.max(0, Math.min(fSw, fSr)));
+      const iLrCross = iLr + fMin * (iLrNext - iLr);
+      const iLmCross = iLm + fMin * (iLmNext - iLm);
+      if (srClamped) {
+        qSecPre += 0.5 * (Math.max(0, iLm - iLr) + Math.max(0, iLmCross - iLrCross)) * (fMin * h);
+      }
+      vSw = vSwZero ? 0 : Math.max(0, vSw + fMin * (vSwNext - vSw));
+      iLr = iLrCross;
+      iLm = iLmCross;
+      vp = srClamped ? -vro : Math.max(-vro, vp + fMin * (vpNext - vp));
+      vc = vc + fMin * (vcNext - vc);
+
+      if (fSw <= fSr) {
+        vSw = 0;
+        vSwZero = true;
+      }
+      if (fSr <= fSw) {
+        vp = -vro;
+        srClamped = true;
+      }
+      // Integrate the remainder of the step smoothly in the new mode
+      const hRem = (1 - fMin) * h;
+      if (hRem > 1e-14) rk2Step(hRem);
+      return;
+    }
+
+    if (srClamped) {
+      qSecPre += 0.5 * (Math.max(0, iLm - iLr) + Math.max(0, iLmNext - iLrNext)) * h;
+    }
+    vSw = vSwZero ? 0 : vSwNext;
+    iLr = iLrNext;
+    iLm = iLmNext;
+    vp = srClamped ? -vro : vpNext;
+    vc = vcNext;
+  };
+
+  // Phase A: Dead time td12 (exact nTd steps -> lands at t = td12 exactly)
+  for (let k = 0; k < nTd; k++) {
+    rk2Step(dt);
+  }
+
+  // Phase B: S2 turns ON at t = td12 -> vSw clamped to 0; continue until Cds_sr finishes discharging
+  vSw = 0;
+  vSwZero = true;
+  let tExtraS2 = 0;
+  if (!srClamped) {
+    for (let k = 0; k < nExtraMax; k++) {
+      const iLrPrev = iLr, iLmPrev = iLm, vpPrev = vp, vcPrev = vc;
+      // Single unclamped step to check exact SR clamp instant
+      const dir1 = (0 - vp - vc) / Lr;
+      const dim1 = vp / Lm;
+      const dvp1 = (iLr - iLm) / cSecPri;
+      const dvc1 = iLr / Cr;
+
+      const irM = iLr + 0.5 * dt * dir1;
+      const imM = iLm + 0.5 * dt * dim1;
+      const vpM = vp + 0.5 * dt * dvp1;
+      const vcM = vc + 0.5 * dt * dvc1;
+
+      const iLrNext = iLr + dt * ((0 - vpM - vcM) / Lr);
+      const iLmNext = iLm + dt * (vpM / Lm);
+      const vpNext = vp + dt * ((irM - imM) / cSecPri);
+      const vcNext = vc + dt * (irM / Cr);
+
+      if (vpNext <= -vro) {
+        const frac = Math.min(1, Math.max(0, (vpPrev + vro) / Math.max(1e-12, vpPrev - vpNext)));
+        iLr = iLrPrev + frac * (iLrNext - iLrPrev);
+        iLm = iLmPrev + frac * (iLmNext - iLmPrev);
+        vc = vcPrev + frac * (vcNext - vcPrev);
+        vp = -vro;
+        srClamped = true;
+        tExtraS2 += frac * dt;
+        break;
+      }
+      iLr = iLrNext;
+      iLm = iLmNext;
+      vp = vpNext;
+      vc = vcNext;
+      tExtraS2 += dt;
+    }
+  }
+
+  return {
+    I2_m: iLm,
+    I2_r: iLr,
+    Vc2: vc,
+    srClamped,
+    tExtraS2,
+    qSecPre
+  };
+}
+
+/**
+ * Exact piecewise-analytical evaluation of one AHB Flyback switching cycle
+ * for given (I0, Vc0, D) at fixed Ts, including exact post-S1-off Cds_sr current drop.
+ */
+function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21, cHbTr, cdReflected }) {
   const tAct = Math.max(200e-9, Ts - td12 - td21);
   const ton1 = D * tAct;
   const ton2 = (1 - D) * tAct;
@@ -543,33 +805,90 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
   const I1 = I0 * c1 + ((vin - Vc0) / Z1) * s1;
   const Vc1 = vin - (vin - Vc0) * c1 + I0 * Z1 * s1;
 
-  // Interval 2: td12
-  const I2 = I1;
-  const Vc2 = Vc1 + (I1 * td12 * 0.5) / Cr;
+  // Interval 2: Exact coupled 5-state post-S1-off transition (td12 + any remaining Cds_sr discharge)
+  const post = fastPostS1Off({
+    vin, vro, Lm, Lr, Cr, td12,
+    cHbTr: cHbTr || 120e-12,
+    cdReflected: cdReflected || 10e-12,
+    I1, Vc1,
+    maxExtraS2: Math.min(ton2 * 0.45, 320e-9)
+  });
 
-  // Interval 3: S2 ON
+  const I2_m = post.I2_m;
+  const I2_r = post.I2_r;
+  const Vc2 = post.Vc2;
+  const tExtraS2 = post.tExtraS2;
+
+  // Interval 3: S2 ON (remaining duration after Cds_sr finishes discharging)
+  const remAfterExtra = Math.max(10e-9, ton2 - tExtraS2);
   const vThresh = vro * (1 + Lr / Lm);
-  let tauStart = 0;
-  let I2s = I2;
-  let Vc2s = Vc2;
-  let secConducted = true;
+  let qSecPri = post.qSecPre;
 
-  if (Vc2 <= vThresh) {
-    const vAt = (t) => Vc2 * Math.cos(w1 * t) + I2 * Z1 * Math.sin(w1 * t);
-    secConducted = false;
-    const nPre = 36;
-    for (let j = 1; j <= nPre; j++) {
-      const t = (j / nPre) * ton2;
-      if (vAt(t) > vThresh) {
-        let a = ((j - 1) / nPre) * ton2;
+  // Check if small post-Cds_sr step current decays to 0 before vCr reaches vThresh
+  let tDip = 0;
+  let I2d_m = I2_m;
+  let I2d_r = I2_r;
+  let Vc2d = Vc2;
+  let secConducted = post.srClamped && (I2_m - I2_r > 1e-5 || (-vro / Lm - (vro - Vc2) / Lr) > 0);
+
+  if (post.srClamped && (I2_m - I2_r > 1e-5) && Vc2 < vThresh) {
+    const iSecEarly = (t) => (I2_m - (vro / Lm) * t) - (I2_r * Math.cos(wr * t) + ((vro - Vc2) / Zr) * Math.sin(wr * t));
+    const tDipMax = Math.min(remAfterExtra, (0.55 * Math.PI) / wr);
+    const nDipScan = 36;
+    let prevVal = I2_m - I2_r;
+    for (let j = 1; j <= nDipScan; j++) {
+      const t = (j / nDipScan) * tDipMax;
+      const val = iSecEarly(t);
+      if (val <= 0) {
+        let a = ((j - 1) / nDipScan) * tDipMax;
         let b = t;
         for (let k = 0; k < 16; k++) {
+          const m = 0.5 * (a + b);
+          if (iSecEarly(m) > 0) a = m;
+          else b = m;
+        }
+        tDip = 0.5 * (a + b);
+        const cwd = Math.cos(wr * tDip);
+        const swd = Math.sin(wr * tDip);
+        const iLmDip = I2_m - (vro / Lm) * tDip;
+        const vCrDip = vro - (vro - Vc2) * cwd + I2_r * Zr * swd;
+        const intILmDip = I2_m * tDip - 0.5 * (vro / Lm) * tDip * tDip;
+        const intILrDip = Cr * (vCrDip - Vc2);
+        qSecPri += Math.max(0, intILmDip - intILrDip);
+        I2d_m = iLmDip;
+        I2d_r = iLmDip;
+        Vc2d = vCrDip;
+        secConducted = false;
+        break;
+      }
+      if (val > prevVal) break; // passed local minimum > 0; stays conducting!
+      prevVal = val;
+    }
+  }
+
+  const remAfterDip = Math.max(10e-9, remAfterExtra - tDip);
+  let tauStart = 0;
+  let I2s_m = I2d_m;
+  let I2s_r = I2d_r;
+  let Vc2s = Vc2d;
+
+  if (!secConducted) {
+    const iAvg2 = 0.5 * (I2d_m + I2d_r);
+    const vAt = (t) => Vc2d * Math.cos(w1 * t) + iAvg2 * Z1 * Math.sin(w1 * t);
+    const nPre = 32;
+    for (let j = 1; j <= nPre; j++) {
+      const t = (j / nPre) * remAfterDip;
+      if (vAt(t) > vThresh) {
+        let a = ((j - 1) / nPre) * remAfterDip;
+        let b = t;
+        for (let k = 0; k < 14; k++) {
           const m = 0.5 * (a + b);
           if (vAt(m) <= vThresh) a = m;
           else b = m;
         }
         tauStart = 0.5 * (a + b);
-        I2s = I2 * Math.cos(w1 * tauStart) - (Vc2 / Z1) * Math.sin(w1 * tauStart);
+        I2s_m = iAvg2 * Math.cos(w1 * tauStart) - (Vc2d / Z1) * Math.sin(w1 * tauStart);
+        I2s_r = I2s_m;
         Vc2s = vAt(tauStart);
         secConducted = true;
         break;
@@ -578,14 +897,14 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
   }
 
   let I3_m, I3_r, Vc3;
-  let qSecPri = 0;
   let secReachedZcs = true;
   let tc = 0;
   let vCrAtZcs = Vc2s;
-  const remTon2 = ton2 - tauStart;
+  const remTon2 = remAfterDip - tauStart;
 
   if (secConducted && remTon2 > 1e-10) {
-    const iSecAt = (t) => (I2s - (vro / Lm) * t) - (I2s * Math.cos(wr * t) + ((vro - Vc2s) / Zr) * Math.sin(wr * t));
+    // Note: I2s_m != I2s_r when Cds_sr step persists into main conduction!
+    const iSecAt = (t) => (I2s_m - (vro / Lm) * t) - (I2s_r * Math.cos(wr * t) + ((vro - Vc2s) / Zr) * Math.sin(wr * t));
     tc = remTon2;
     secReachedZcs = false;
     const nScan = 72;
@@ -607,14 +926,14 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
 
     const cw = Math.cos(wr * tc);
     const sw = Math.sin(wr * tc);
-    const iLmTc = I2s - (vro / Lm) * tc;
-    const iLrTc = I2s * cw + ((vro - Vc2s) / Zr) * sw;
-    const vCrTc = vro - (vro - Vc2s) * cw + I2s * Zr * sw;
+    const iLmTc = I2s_m - (vro / Lm) * tc;
+    const iLrTc = I2s_r * cw + ((vro - Vc2s) / Zr) * sw;
+    const vCrTc = vro - (vro - Vc2s) * cw + I2s_r * Zr * sw;
     vCrAtZcs = vCrTc;
 
-    const intILm = I2s * tc - 0.5 * (vro / Lm) * tc * tc;
+    const intILm = I2s_m * tc - 0.5 * (vro / Lm) * tc * tc;
     const intILr = Cr * (vCrTc - Vc2s);
-    qSecPri = Math.max(0, intILm - intILr);
+    qSecPri += Math.max(0, intILm - intILr);
 
     if (secReachedZcs && tc < remTon2) {
       const u = remTon2 - tc;
@@ -633,9 +952,10 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
       qSecPri += 0.5 * iDiff * tComm;
     }
   } else {
-    I3_m = I2 * Math.cos(w1 * ton2) - (Vc2 / Z1) * Math.sin(w1 * ton2);
+    const iAvg2 = 0.5 * (I2d_m + I2d_r);
+    I3_m = iAvg2 * Math.cos(w1 * remAfterDip) - (Vc2d / Z1) * Math.sin(w1 * remAfterDip);
     I3_r = I3_m;
-    Vc3 = Vc2 * Math.cos(w1 * ton2) + I2 * Z1 * Math.sin(w1 * ton2);
+    Vc3 = Vc2d * Math.cos(w1 * remAfterDip) + iAvg2 * Z1 * Math.sin(w1 * remAfterDip);
   }
 
   // Interval 4: td21
@@ -644,7 +964,8 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
   const ioCalc = (N * qSecPri) / Ts;
 
   return {
-    I1, Vc1, I2, Vc2, I2s, Vc2s, I3_m, I3_r, Vc3, vCrAtZcs,
+    I1, Vc1, I2_m, I2_r, Vc2, tExtraS2, tDip, I2d_m, I2d_r, Vc2d,
+    I2s_m, I2s_r, Vc2s, I3_m, I3_r, Vc3, vCrAtZcs,
     Iend, VcEnd,
     ton1, ton2, tauStart, tc,
     secConducted, secReachedZcs,
@@ -807,8 +1128,9 @@ function computeSnubbedTurnOffEnergy(iOff, vin, tf, cHb) {
 }
 
 /**
- * Full Operating Point Solver including exact Lr - (Cds_sr / N^2) parasitic resonance
- * on Vds_sr(t), iLr(t), peak SR voltage overshoot, and ringing losses.
+ * Full Operating Point Solver including:
+ *  - Exact 5-state coupled post-S1-off transient (Cds_sr discharge & instantaneous iLr drop!)
+ *  - Exact Lr - (Cds_sr / N^2) parasitic resonance on Vds_sr(t), iLr(t), peak SR voltage overshoot, and ringing losses
  */
 export function solveOperatingPoint(params, opPoint = {}) {
   const vin = opPoint.vin ?? params.vinNom;
@@ -844,12 +1166,16 @@ export function solveOperatingPoint(params, opPoint = {}) {
   }
   const Ts = 1 / fs;
 
-  const baseCycleParams = { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 };
+  const baseCycleParams = {
+    vin, vro, Lm, Lr, Cr, N, Ts, td12, td21,
+    cHbTr: caps.cHbTr,
+    cdReflected: caps.cdReflected
+  };
   const solved = solveSteadyState3D(baseCycleParams, io);
   const { I0, Vc0, D, res } = solved;
-  const { ton1, ton2, tauStart, tc } = res;
+  const { ton1, ton2, tExtraS2, tDip, tauStart, tc } = res;
 
-  // --- Detailed Dead-Time Simulations (including Cds_sr/N^2!) ---
+  // --- Detailed Dead-Time Simulations ---
   const secStillOnAtTd21 = res.secConducted && !res.secReachedZcs && (res.I3_m - res.I3_r > 1e-4);
 
   const dt21Sim = simulateDeadTime21({
@@ -871,54 +1197,53 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const dt12Sim = simulateDeadTime12({
     td: td12,
     vin,
+    vro,
     Lm,
     Lr,
+    Cr,
+    N,
     vCr: res.Vc1,
     iLr0: res.I1,
-    cTotalTr: caps.cTotalTr,
+    cHbTr: caps.cHbTr,
+    cdReflected: caps.cdReflected,
     vsd2: params.sw2.vsd,
+    maxExtraS2: Math.min(ton2 * 0.45, 350e-9),
     recordTrace: !!opPoint.includeWaveforms
   });
 
   // --- Exact Lr - (Cds_sr / N^2) Parasitic Resonance Model ---
   const Ltot = Lm + Lr;
   const kM = Lm / Ltot;
-  const Lring = (Lr * Lm) / Ltot; // parallel combination seen by Cds_sr'
+  const Lring = (Lr * Lm) / Ltot;
   const cSecPri = Math.max(1e-13, caps.cdReflected);
   const wRing = 1 / Math.sqrt(Lring * cSecPri);
   const fRing_MHz = (wRing / (2 * Math.PI)) / 1e6;
   const zRing = Math.sqrt(Lring / cSecPri);
   const rDamp = (params.rAcPri || 0.2) + rds1Hot + N * N * (params.rAcSec || 0.01) + 4.5;
-  // Realistic damping ratio (includes core high-freq loss + winding AC skin/proximity damping)
   const zetaRing = Math.min(0.42, Math.max(0.11, rDamp / (2 * zRing) + 0.09));
   const wdRing = wRing * Math.sqrt(Math.max(0.05, 1 - zetaRing * zetaRing));
 
-  // Excitation 1: Start of S1 ON (after td21)
-  //  - Hard/partial ZVS residual voltage step across Lr-Cds_sr': dvp1 = vDs1On * (Lm/(Lm+Lr))
-  //  - Even under full ZVS, when Vsw clamps to Vin, Cds_sr' was carrying capacitive current
-  //    iCap1 = (Cds_sr' / Ctotal) * iAtClamp, causing real Lr-Cds_sr' ringing!
   const dvp1 = dt21Sim.vDs1On * kM;
   const iCap1 = (caps.cdReflected / Math.max(1e-13, caps.cTotalTr)) * (dt21Sim.iAtClamp || Math.abs(dt21Sim.iLrAtTd));
-  // Effective ringing energy dissipated at S1 turn-on due to Cds_sr
   const eRing1 = 0.5 * cSecPri * dvp1 * dvp1 + 0.5 * Lring * iCap1 * iCap1;
 
-  // Excitation 2: Post-ZCS turn-off during S2 ON (tau > tauStart + tc)
-  //  - Primary voltage un-clamps from -Vro toward -vCrAtZcs * (Lm/(Lm+Lr))
-  const hasPostZcs = res.secConducted && res.secReachedZcs && (tauStart + tc < ton2 - 5e-9);
+  const remAfterExtra = Math.max(10e-9, ton2 - tExtraS2);
+  const hasPostZcs = res.secConducted && res.secReachedZcs && (tDip + tauStart + tc < remAfterExtra - 5e-9);
   const dvpZcs = hasPostZcs ? Math.max(0, vro - res.vCrAtZcs * kM) : 0;
   const eRingZcs = hasPostZcs ? 0.5 * cSecPri * dvpZcs * dvpZcs : 0;
   const pCdsSrRing = (eRing1 + eRingZcs) * fs;
 
-  // --- Sample Full 1-Cycle Waveforms (Higher resolution to capture Lr-Cds_sr ringing cleanly!) ---
+  // --- Sample Full Cycle Waveforms (exact post-S1-off Cds_sr current drop included!) ---
   const w1 = 1 / Math.sqrt(Ltot * Cr);
   const Z1 = Math.sqrt(Ltot / Cr);
   const wr = 1 / Math.sqrt(Lr * Cr);
   const Zr = Math.sqrt(Lr / Cr);
 
-  const nS1 = 160;
-  const nD12 = 28;
-  const nS2 = 180;
-  const nD21 = 28;
+  const nS1 = 150;
+  const nD12 = 40;
+  const nExtra = tExtraS2 > 1e-9 ? 20 : 0;
+  const nS2 = 170;
+  const nD21 = 30;
 
   let sumS1Sq = 0, sumS2Sq = 0, sumPriSq = 0, sumSecSq = 0, sumSec = 0;
   let iPriPk = -1e9, iPriMin = 1e9, iLmMax = -1e9, iLmMin = 1e9, iSecPk = 0;
@@ -944,7 +1269,25 @@ export function solveOperatingPoint(params, opPoint = {}) {
     waveforms.g2.push(g2);
   };
 
-  // Segment 1: S1 ON (with exact Lr - Cds_sr' damped resonance!)
+  // Helper to lookup nearest point from dt12Sim.trace at local time tLocal
+  const sampleDt12Trace = (tLocal) => {
+    const tr = dt12Sim.trace;
+    if (!tr || tr.length < 2) {
+      return {
+        vSw: tLocal < td12 ? vin * (1 - tLocal / Math.max(1e-12, td12)) : 0,
+        iLr: dt12Sim.iLrAtTd,
+        iLm: dt12Sim.iLmAtTd,
+        vCr: res.Vc1,
+        vDsSr: Math.max(0, vo + ((vin * (1 - Math.min(1, tLocal / Math.max(1e-12, td12))) - res.Vc1) * kM) / N),
+        iSecFwd: 0
+      };
+    }
+    const tMax = tr[tr.length - 1].t;
+    const idx = Math.min(tr.length - 1, Math.max(0, Math.round((tLocal / Math.max(1e-12, tMax)) * (tr.length - 1))));
+    return tr[idx];
+  };
+
+  // Segment 1: S1 ON
   const dt1 = ton1 / nS1;
   for (let i = 0; i < nS1; i++) {
     const tau = (i + 0.5) * dt1;
@@ -953,7 +1296,6 @@ export function solveOperatingPoint(params, opPoint = {}) {
     const iLm = I0 * c + ((vin - Vc0) / Z1) * s;
     const vCr = vin - (vin - Vc0) * c + I0 * Z1 * s;
 
-    // Damped Lr-Cds_sr' oscillation at start of S1 ON
     const env1 = Math.exp(-zetaRing * wRing * tau);
     const cosR1 = Math.cos(wdRing * tau);
     const sinR1 = Math.sin(wdRing * tau);
@@ -980,56 +1322,72 @@ export function solveOperatingPoint(params, opPoint = {}) {
     pushPt(i * dt1, vin, iLr, iLm, 0, vCr, vDsSr, 1, 0);
   }
 
-  // Segment 2: td12 (Cds_sr discharges along with Cds1 & Cds2!)
+  // Segment 2: td12 (exact coupled 5-state Cds_sr discharge & sharp iLr drop!)
   const dt2 = td12 / nD12;
   for (let i = 0; i < nD12; i++) {
-    const frac = i / nD12;
-    const tLocal = frac * td12;
-    let vSw = vin * (1 - frac);
-    let iLr = res.I1;
-    if (dt12Sim.trace && dt12Sim.trace.length > 1) {
-      const tEnd = dt12Sim.trace[dt12Sim.trace.length - 1].t;
-      const idx = Math.min(dt12Sim.trace.length - 1, Math.floor((tLocal / Math.max(1e-12, tEnd)) * (dt12Sim.trace.length - 1)));
-      vSw = dt12Sim.trace[idx].vSw;
-      iLr = dt12Sim.trace[idx].iLr;
-    } else if (dt12Sim.tdMin !== null && tLocal >= dt12Sim.tdMin) {
-      vSw = 0;
-    }
-    const vDsSr = Math.max(0, vo + ((vSw - res.Vc1) * kM) / N);
-    sumPriSq += iLr * iLr * dt2;
-    pushPt(ton1 + tLocal, vSw, iLr, iLr, 0, res.Vc1, vDsSr, 0, 0);
+    const tLocal = (i + 0.5) * dt2;
+    const pt = sampleDt12Trace(tLocal);
+    sumPriSq += pt.iLr * pt.iLr * dt2;
+    sumSecSq += pt.iSecFwd * pt.iSecFwd * dt2;
+    sumSec += pt.iSecFwd * dt2;
+    if (pt.iSecFwd > iSecPk) iSecPk = pt.iSecFwd;
+    pushPt(ton1 + i * dt2, pt.vSw, pt.iLr, pt.iLm, pt.iSecFwd, pt.vCr, pt.vDsSr, 0, 0);
   }
 
-  // Segment 3: S2 ON (with post-ZCS Lr - Cds_sr' ringing!)
-  const dt3 = ton2 / nS2;
+  // Segment 3a (optional): Extra S2 ON while large Cds_sr finishes discharging to 0V
+  if (nExtra > 0) {
+    const dtEx = tExtraS2 / nExtra;
+    for (let i = 0; i < nExtra; i++) {
+      const tLocal = td12 + (i + 0.5) * dtEx;
+      const pt = sampleDt12Trace(tLocal);
+      sumS2Sq += pt.iLr * pt.iLr * dtEx;
+      sumPriSq += pt.iLr * pt.iLr * dtEx;
+      sumSecSq += pt.iSecFwd * pt.iSecFwd * dtEx;
+      sumSec += pt.iSecFwd * dtEx;
+      if (pt.iSecFwd > iSecPk) iSecPk = pt.iSecFwd;
+      pushPt(ton1 + td12 + i * dtEx, 0, pt.iLr, pt.iLm, pt.iSecFwd, pt.vCr, pt.vDsSr, 0, 1);
+    }
+  }
+
+  // Segment 3b: Main S2 ON (resonant conduction starting from exact post-Cds_sr-discharge I2s_m & I2s_r!)
+  const dt3 = remAfterExtra / nS2;
   const cwTc = Math.cos(wr * tc);
   const swTc = Math.sin(wr * tc);
-  const iLmTc = res.I2s - (vro / Lm) * tc;
-  const vCrTc = vro - (vro - res.Vc2s) * cwTc + res.I2s * Zr * swTc;
+  const iLmTc = res.I2s_m - (vro / Lm) * tc;
+  const vCrTc = vro - (vro - res.Vc2s) * cwTc + res.I2s_r * Zr * swTc;
 
   for (let i = 0; i < nS2; i++) {
     const tau = (i + 0.5) * dt3;
     let iLr, iLm, vCr, iSec, vDsSr;
-    if (!res.secConducted || tau < tauStart) {
-      const cu = Math.cos(w1 * tau);
-      const su = Math.sin(w1 * tau);
-      iLm = res.I2 * cu - (res.Vc2 / Z1) * su;
+    if (tDip > 0 && tau < tDip) {
+      const cw = Math.cos(wr * tau);
+      const sw = Math.sin(wr * tau);
+      iLm = res.I2_m - (vro / Lm) * tau;
+      iLr = res.I2_r * cw + ((vro - res.Vc2) / Zr) * sw;
+      vCr = vro - (vro - res.Vc2) * cw + res.I2_r * Zr * sw;
+      iSec = Math.max(0, N * (iLm - iLr));
+      vDsSr = 0;
+    } else if (!res.secConducted || tau < tDip + tauStart) {
+      const u = Math.max(0, tau - tDip);
+      const iAvg2 = 0.5 * (res.I2d_m + res.I2d_r);
+      const cu = Math.cos(w1 * u);
+      const su = Math.sin(w1 * u);
+      iLm = iAvg2 * cu - (res.Vc2d / Z1) * su;
       iLr = iLm;
-      vCr = res.Vc2 * cu + res.I2 * Z1 * su;
+      vCr = res.Vc2d * cu + iAvg2 * Z1 * su;
       iSec = 0;
       vDsSr = Math.max(0, vo - (vCr * kM) / N);
-    } else if (tau <= tauStart + tc) {
-      const u = tau - tauStart;
+    } else if (tau <= tDip + tauStart + tc) {
+      const u = tau - (tDip + tauStart);
       const cw = Math.cos(wr * u);
       const sw = Math.sin(wr * u);
-      iLm = res.I2s - (vro / Lm) * u;
-      iLr = res.I2s * cw + ((vro - res.Vc2s) / Zr) * sw;
-      vCr = vro - (vro - res.Vc2s) * cw + res.I2s * Zr * sw;
+      iLm = res.I2s_m - (vro / Lm) * u;
+      iLr = res.I2s_r * cw + ((vro - res.Vc2s) / Zr) * sw;
+      vCr = vro - (vro - res.Vc2s) * cw + res.I2s_r * Zr * sw;
       iSec = Math.max(0, N * (iLm - iLr));
-      vDsSr = 0; // SR / Diode conducting
+      vDsSr = 0;
     } else {
-      // Post-ZCS: SR / Diode turns off; Lr resonates with Cds_sr'
-      const u = tau - (tauStart + tc);
+      const u = tau - (tDip + tauStart + tc);
       const cu = Math.cos(w1 * u);
       const su = Math.sin(w1 * u);
       iLm = iLmTc * cu - (vCrTc / Z1) * su;
@@ -1058,10 +1416,10 @@ export function solveOperatingPoint(params, opPoint = {}) {
     if (vCr > vCrMax) vCrMax = vCr;
     if (vCr < vCrMin) vCrMin = vCr;
 
-    pushPt(ton1 + td12 + i * dt3, 0, iLr, iLm, iSec, vCr, vDsSr, 0, 1);
+    pushPt(ton1 + td12 + tExtraS2 + i * dt3, 0, iLr, iLm, iSec, vCr, vDsSr, 0, 1);
   }
 
-  // Segment 4: td21 (Cds_sr charges up toward Vds_sr_max along with Cds1/Cds2)
+  // Segment 4: td21
   const dt4 = td21 / nD21;
   for (let i = 0; i <= nD21; i++) {
     const frac = i / nD21;
@@ -1220,15 +1578,18 @@ export function solveOperatingPoint(params, opPoint = {}) {
       iSecAvg,
       iCoRms,
       iS1Off: res.I1,
-      iS2Off: res.I3_r
+      iS2Off: res.I3_r,
+      iLrAfterS1Off: dt12Sim.iLrAtTd,
+      iLrDropAfterS1Off: dt12Sim.iLrDropDuringTd12,
+      iSecStepAtSrOn: dt12Sim.iSecStepAtSrOn
     },
     voltages: {
       vCrMax,
       vCrMin,
       vCrAvg: 0.5 * (vCrMax + vCrMin),
       vCrRipplePP: vCrMax - vCrMin,
-      vDiodeMax,               // Ideal steady-state flat-top reverse voltage
-      vDiodePeakWithRing: vDiodePeak, // True peak including Lr-Cds_sr ringing overshoot!
+      vDiodeMax,
+      vDiodePeakWithRing: vDiodePeak,
       vDiodeOvershoot: Math.max(0, vDiodePeak - vDiodeMax),
       vOutRipplePP_mV: vOutRipplePP * 1e3,
       vDsMax: vin
@@ -1242,6 +1603,8 @@ export function solveOperatingPoint(params, opPoint = {}) {
       overshootV: Math.max(0, vDiodePeak - vDiodeMax),
       fRing_MHz,
       pCdsSrRing,
+      tSrOn_ns: dt12Sim.tSrOn !== null ? dt12Sim.tSrOn * 1e9 : null,
+      iSecStepAtSrOn: dt12Sim.iSecStepAtSrOn,
       passed: srVoltagePassed
     },
     capacitances: {

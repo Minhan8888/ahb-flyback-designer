@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AHB Flyback 電源設計與驗證工具 | 規格最佳化 ＆ 實選零件波形模擬</title>
-  <meta name="description" content="不對稱半橋返馳式轉換器（AHB Flyback）雙頁面線上設計程式：頁面 1 由電源規格自動最佳化零件參數（含商用標準值建議）；頁面 2 重新輸入實際零件參數，精確計算各主要電壓、電流、ZVS／Dead Time 與損耗，並繪製完整一週期同步波形。" />
+  <meta name="description" content="不對稱半橋返馳式轉換器（AHB Flyback）雙頁面線上設計程式：頁面 1 由電源規格自動最佳化零件參數（含商用標準值建議）；頁面 2 重新輸入實際零件參數，精確計算各主要電壓、電流、ZVS／Dead Time 與損耗，並繪製完整雙週期（0 → 2 Ts）同步波形。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -17,7 +17,7 @@
       <div class="brand-mark" aria-hidden="true">AHB</div>
       <div class="brand-text">
         <h1>AHB Flyback 電源設計與驗證工具</h1>
-        <p>Asymmetrical Half-Bridge Flyback · 雙步驟工程流程：規格最佳化 → 實選零件驗證與一週期波形</p>
+        <p>Asymmetrical Half-Bridge Flyback · 雙步驟工程流程：規格最佳化 → 實選零件驗證與雙週期波形</p>
       </div>
     </div>
 
@@ -43,8 +43,8 @@
       <button type="button" id="nav-page-verify" class="page-nav-btn" data-page="page-verify">
         <span class="step-num">2</span>
         <span class="step-meta">
-          <span class="step-title">頁面 2｜實選零件輸入、主要電壓／電流與一週期波形</span>
-          <span class="step-desc">重新輸入實際手邊料號數值，計算各節點電壓電流、繪製完整單週期同步波形，並分析 ZVS 與損耗</span>
+          <span class="step-title">頁面 2｜實選零件輸入、主要電壓／電流與雙週期波形</span>
+          <span class="step-desc">重新輸入實際手邊料號數值，計算各節點電壓電流、繪製完整雙週期（0 → 2 Ts）同步波形，並分析 ZVS 與損耗</span>
         </span>
       </button>
     </nav>
@@ -262,7 +262,7 @@
           <div class="handoff-banner">
             <div class="handoff-text">
               <h3>下一步：帶入頁面 2 輸入實際手邊零件並檢視波形</h3>
-              <p>實際採購或打樣時，電容、電感或漏感數值不一定剛好等於理論最佳值。請先帶入下列任一組參數至頁面 2，再修改為您的實際零件值以計算精確電壓、電流與單週期波形。</p>
+              <p>實際採購或打樣時，電容、電感或漏感數值不一定剛好等於理論最佳值。請先帶入下列任一組參數至頁面 2，再修改為您的實際零件值以計算精確電壓、電流與雙週期（0 → 2 Ts）波形。</p>
             </div>
             <div class="handoff-actions">
               <button type="button" id="btn-push-optimal" class="btn btn-primary">
@@ -309,9 +309,9 @@
     </section>
 
     <!-- ======================================================================
-         PAGE 2: ACTUAL COMPONENT INPUT -> KEY VOLTAGES/CURRENTS & 1-CYCLE WAVEFORMS
+         PAGE 2: ACTUAL COMPONENT INPUT -> KEY VOLTAGES/CURRENTS & 2-CYCLE WAVEFORMS
          ====================================================================== -->
-    <section id="page-verify" class="page-view" aria-label="頁面 2：實選零件驗證與一週期波形">
+    <section id="page-verify" class="page-view" aria-label="頁面 2：實選零件驗證與雙週期波形">
       <!-- Deviation / Sync Status Bar -->
       <div id="p2-sync-banner" class="sync-banner">
         <span id="p2-sync-text">目前使用來自頁面 1 的最佳化參數，您可直接修改左側任一實際零件數值進行驗證。</span>
@@ -590,8 +590,8 @@
           </details>
         </aside>
 
-        <!-- Page 2 Right: Key Voltages/Currents, 1-Cycle Waveforms & Deep Analysis -->
-        <section class="main-col" aria-label="實選零件模擬結果與一週期波形">
+        <!-- Page 2 Right: Key Voltages/Currents, 2-Cycle Waveforms & Deep Analysis -->
+        <section class="main-col" aria-label="實選零件模擬結果與雙週期波形">
           <!-- Test Operating Point Bar -->
           <div class="op-bar">
             <div class="op-slider-group">
@@ -635,20 +635,20 @@
             </div>
           </div>
 
-          <!-- Multi-Tab Analysis Panel (DEFAULT TAB: 1-Cycle Waveforms & Key Voltages/Currents!) -->
+          <!-- Multi-Tab Analysis Panel (DEFAULT TAB: 2-Cycle Waveforms & Key Voltages/Currents!) -->
           <div class="tab-shell">
             <nav class="tab-nav" role="tablist" aria-label="實選零件驗證視圖">
-              <button type="button" class="tab-btn active" role="tab" data-tab="tab-waveforms">一週期波形與主要電壓／電流</button>
+              <button type="button" class="tab-btn active" role="tab" data-tab="tab-waveforms">雙週期波形與主要電壓／電流</button>
               <button type="button" class="tab-btn" role="tab" data-tab="tab-zvs">ZVS 邊界與 Dead Time 優化</button>
               <button type="button" class="tab-btn" role="tab" data-tab="tab-losses">損耗拆解與效率曲線</button>
               <button type="button" class="tab-btn" role="tab" data-tab="tab-bom">實選零件應力與對照表</button>
             </nav>
 
-            <!-- TAB A (DEFAULT): 1-Cycle Waveforms + Key Voltages & Currents -->
+            <!-- TAB A (DEFAULT): 2-Cycle Waveforms + Key Voltages & Currents -->
             <div id="tab-waveforms" class="tab-panel active" role="tabpanel">
               <div class="panel-block">
                 <div class="block-head">
-                  <h2>完整一週期同步波形（0 → Ts，移動滑鼠可讀取任意時刻電壓／電流）</h2>
+                  <h2>完整雙週期同步波形（0 → 2 Ts，移動滑鼠可讀取任意時刻電壓／電流）</h2>
                   <span id="wf-period-caption" class="mono" style="font-size:12px; font-weight:700; color:#1D4ED8;"></span>
                 </div>
                 <div class="chart-box">
@@ -690,8 +690,8 @@
 
               <div class="panel-block">
                 <div class="block-head">
-                  <h2>死區時間轉態放大波形（計入 Cds1 + Cds2 + 雜散 + Cds_sr/N²）</h2>
-                  <span class="block-desc">藍色：Vsw(t) 切換節點電壓 ｜ 藍綠：iLr(t) 一次側電流 ｜ 紅色虛線：實際開關導通時間點</span>
+                  <h2>死區時間轉態放大波形（計入 Cds1 + Cds2 + 雜散 + Cds_sr/N² 耦合放電）</h2>
+                  <span class="block-desc">藍色：Vsw(t) ｜ 藍綠實線：iLr(t) ｜ 綠虛線：iLm(t)（與 iLr 差值即 Cds_sr 放電抽流）｜ 紅虛線：開關導通</span>
                 </div>
                 <div class="chart-box">
                   <canvas id="canvas-dt-zoom"></canvas>
@@ -753,7 +753,7 @@
               <div id="pdo-summary-block" class="panel-block">
                 <div class="block-head">
                   <h2>多組輸出（USB-PD / PPS）全工況評估總表</h2>
-                  <span class="block-desc">點擊任一 PDO 列即可切換至該組電壓／電流檢視一週期波形與 Dead Time</span>
+                  <span class="block-desc">點擊任一 PDO 列即可切換至該組電壓／電流檢視雙週期波形與 Dead Time</span>
                 </div>
                 <div class="table-wrap">
                   <table class="eng-table" id="table-pdo-summary"></table>
@@ -789,7 +789,7 @@
 
     <footer class="page-footer">
       <span>AHB Flyback 線上工程設計工具 · 純瀏覽器端即時數值求解（所有設計與實選參數僅存於您的裝置）</span>
-      <span class="mono">Page 1: Multi-Point Spec Optimizer · Page 2: Exact 1-Cycle Waveform &amp; RK2 ZVS Verifier</span>
+      <span class="mono">Page 1: Multi-Point Spec Optimizer · Page 2: Exact 2-Cycle Waveform &amp; 5-State RK2 ZVS Verifier</span>
     </footer>
   </main>
 

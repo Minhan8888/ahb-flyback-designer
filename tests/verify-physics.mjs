@@ -115,6 +115,9 @@ console.log('\n========== Testing Cds_sr Impact on Waveforms, Ringing & Dead Tim
   const rSmall = solveOperatingPoint({ ...p, ...baseOpt.optimal.synth, sw1: sw, sw2: sw, rect: { ...rect, cd: 300 } }, { vin: 390, vo: 20, io: 3.25, includeWaveforms: true });
   const rLarge = solveOperatingPoint({ ...p, ...baseOpt.optimal.synth, sw1: sw, sw2: sw, rect: { ...rect, cd: 2500 } }, { vin: 390, vo: 20, io: 3.25, includeWaveforms: true });
   assert(rLarge.zvs.s1.tdMin > rSmall.zvs.s1.tdMin, `Larger Cds_sr increases td21_min (${Math.round(rSmall.zvs.s1.tdMin * 1e9)}ns -> ${Math.round(rLarge.zvs.s1.tdMin * 1e9)}ns)`);
+  assert(rLarge.currents.iLrDropAfterS1Off > rSmall.currents.iLrDropAfterS1Off + 0.15, `Larger Cds_sr increases post-S1-off iLr drop (${rSmall.currents.iLrDropAfterS1Off.toFixed(2)}A -> ${rLarge.currents.iLrDropAfterS1Off.toFixed(2)}A)`);
+  assert(rLarge.currents.iSecStepAtSrOn > rSmall.currents.iSecStepAtSrOn + 0.5, `Larger Cds_sr increases SR turn-on current step (${rSmall.currents.iSecStepAtSrOn.toFixed(2)}A -> ${rLarge.currents.iSecStepAtSrOn.toFixed(2)}A)`);
+  assert(rLarge.srCheck.tSrOn_ns > rSmall.srCheck.tSrOn_ns, `Larger Cds_sr delays SR turn-on after S1 OFF (${rSmall.srCheck.tSrOn_ns.toFixed(1)}ns -> ${rLarge.srCheck.tSrOn_ns.toFixed(1)}ns)`);
   assert(rLarge.srCheck.fRing_MHz < rSmall.srCheck.fRing_MHz, `Larger Cds_sr lowers Lr-Cds_sr ringing freq (${rSmall.srCheck.fRing_MHz.toFixed(1)}MHz -> ${rLarge.srCheck.fRing_MHz.toFixed(1)}MHz)`);
   assert(rLarge.srCheck.overshootV > rSmall.srCheck.overshootV, `Larger Cds_sr increases Vds_sr ringing overshoot (+${rSmall.srCheck.overshootV.toFixed(1)}V -> +${rLarge.srCheck.overshootV.toFixed(1)}V)`);
   assert(rLarge.losses.pCdsSrRing > rSmall.losses.pCdsSrRing, `Larger Cds_sr increases ringing loss (${rSmall.losses.pCdsSrRing.toFixed(4)}W -> ${rLarge.losses.pCdsSrRing.toFixed(4)}W)`);

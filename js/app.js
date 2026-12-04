@@ -675,10 +675,10 @@ function updatePage2OptimalHintsAndBanner() {
   const banner = $('p2-sync-banner');
   if (diffs.length > 0) {
     banner.classList.add('modified');
-    $('p2-sync-text').innerHTML = `<strong>實選零件模式（已調整）：</strong> ${diffs.join(' · ')} — 下方電壓、電流、Lr-Cds_sr 振鈴與一週期波形皆已即時重算。`;
+    $('p2-sync-text').innerHTML = `<strong>實選零件模式（已調整）：</strong> ${diffs.join(' · ')} — 下方電壓、電流、S1 關斷瞬降、Lr-Cds_sr 振鈴與雙週期波形皆已即時重算。`;
   } else {
     banner.classList.remove('modified');
-    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改實際料號數值（含 Cds1/2、Cds_sr、Cr、Lm、Lr）以檢視波形與應力變化。`;
+    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改實際料號數值（含 Cds1/2、Cds_sr、Cr、Lm、Lr）以檢視雙週期波形與應力變化。`;
   }
 }
 
@@ -719,10 +719,12 @@ function recomputePage2() {
   `;
 
   $('cd-reflect-note').innerHTML = `
-    <strong>反射至一次側 ${secCapName} / N²：</strong>
+    <strong>反射電容 ${secCapName} / N²：</strong>
     <span class="mono">${params.rect.cd} pF / ${params.N.toFixed(2)}² = <strong>${res.capacitances.cdReflected_pF.toFixed(1)} pF</strong></span>
-    （佔總 ZVS 電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）<br/>
-    <strong>Lr–${secCapName} 振鈴頻率：</strong> <span class="mono">${res.srCheck.fRing_MHz.toFixed(2)} MHz</span> ｜
+    （佔 ZVS 總電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）<br/>
+    <strong>S1 關斷瞬降 ΔiLr：</strong> <span class="mono">-${res.currents.iLrDropAfterS1Off.toFixed(2)} A</span> ｜
+    <strong>導通步階 iSec：</strong> <span class="mono">${res.currents.iSecStepAtSrOn.toFixed(2)} A</span> (@${res.srCheck.tSrOn_ns.toFixed(0)}ns)<br/>
+    <strong>Lr–${secCapName} 振鈴：</strong> <span class="mono">${res.srCheck.fRing_MHz.toFixed(2)} MHz</span> ｜
     <strong>過衝：</strong> <span class="mono">+${res.srCheck.overshootV.toFixed(1)} V</span>
   `;
 
@@ -773,7 +775,7 @@ function renderPage2KeyVoltagesCurrents(res, params) {
   const sr = res.srCheck;
   const secCapName = params.rect.type === 'sr' ? 'Cds_sr' : 'Cd';
 
-  $('wf-period-caption').textContent = `Ts = ${t.Ts_us.toFixed(2)} µs (${t.fs_kHz.toFixed(1)} kHz) ｜ ton1=${t.ton1_us.toFixed(2)}µs · ton2=${t.ton2_us.toFixed(2)}µs ｜ f_ring(${secCapName})=${sr.fRing_MHz.toFixed(1)}MHz`;
+  $('wf-period-caption').textContent = `2Ts = ${(t.Ts_us * 2).toFixed(2)} µs (Ts=${t.Ts_us.toFixed(2)}µs · ${t.fs_kHz.toFixed(1)} kHz) ｜ S1 關斷 ΔiLr=-${c.iLrDropAfterS1Off.toFixed(2)}A · f_ring(${secCapName})=${sr.fRing_MHz.toFixed(1)}MHz`;
 
   const srBadge = sr.passed
     ? `<span class="badge badge-ok">● 合規 (≤${sr.vAllowed.toFixed(0)}V)</span>`
@@ -802,10 +804,10 @@ function renderPage2KeyVoltagesCurrents(res, params) {
       <tr><td>一次側諧振電流有效值 Ipri_rms (iLr)</td><td class="num"><strong>${c.iPriRms.toFixed(2)} A</strong></td><td>峰值 +${c.iPriPk.toFixed(2)} / ${c.iPriMin.toFixed(2)} A (含振鈴)</td></tr>
       <tr><td>激磁電流峰值／負向谷值 Im_max / min</td><td class="num"><strong>+${c.iLmMax.toFixed(2)} / ${c.iLmMin.toFixed(2)} A</strong></td><td>平均 ${c.iLmAvg.toFixed(2)} A (ΔIm=${(c.iLmMax - c.iLmMin).toFixed(2)}A)</td></tr>
       <tr><td>高側開關 S1 電流 Is1_rms / 關斷 Ioff1</td><td class="num"><strong>${c.iS1Rms.toFixed(2)} / ${c.iS1Off.toFixed(2)} A</strong></td><td>S1 導通區間 [0, ton1]</td></tr>
+      <tr><td>S1 關斷後瞬降電流 iLr(td12) / ΔiLr</td><td class="num"><strong>${c.iLrAfterS1Off.toFixed(2)} A (-${c.iLrDropAfterS1Off.toFixed(2)} A)</strong></td><td>${secCapName} 放電抽流造成，SR 於 ${sr.tSrOn_ns.toFixed(0)}ns 導通</td></tr>
       <tr><td>低側開關 S2 電流 Is2_rms / 關斷 Ioff2</td><td class="num"><strong>${c.iS2Rms.toFixed(2)} / ${c.iS2Off.toFixed(2)} A</strong></td><td>負向 Ioff2 驅動 S1 ZVS</td></tr>
-      <tr><td>二次側整流電流 Isec_rms / 峰值 Ipk</td><td class="num"><strong>${c.iSecRms.toFixed(2)} / ${c.iSecPk.toFixed(2)} A</strong></td><td>${t.secReachedZcs ? '● 達成 ZCS 軟關斷' : '▲ 未達 ZCS'}</td></tr>
-      <tr><td>二次側平均輸出電流 Isec_avg (Io)</td><td class="num"><strong>${c.iSecAvg.toFixed(3)} A</strong></td><td>目標負載 ${res.opPoint.io.toFixed(2)} A</td></tr>
-      <tr><td>輸出電容漣波電流 Ico_rms</td><td class="num"><strong>${c.iCoRms.toFixed(2)} A</strong></td><td>Co 耐漣波電流選型依據</td></tr>
+      <tr><td>二次側整流電流 Isec_rms / 峰值 / 步階</td><td class="num"><strong>${c.iSecRms.toFixed(2)} / ${c.iSecPk.toFixed(2)} A</strong></td><td>導通瞬間步階 ${c.iSecStepAtSrOn.toFixed(2)}A · ${t.secReachedZcs ? '● ZCS' : '▲ 非 ZCS'}</td></tr>
+      <tr><td>二次側平均輸出電流 Isec_avg (Io)</td><td class="num"><strong>${c.iSecAvg.toFixed(3)} A</strong></td><td>目標負載 ${res.opPoint.io.toFixed(2)} A · Ico=${c.iCoRms.toFixed(2)}A</td></tr>
     </tbody>
   `;
 }
