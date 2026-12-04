@@ -313,7 +313,7 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
   };
 
   const drawSubPanel = (panelIdx, xOff, title, rightBadge, zoomData, tdNs, isTd21) => {
-    const pad = { top: 44, right: 46, bottom: 34, left: 46 };
+    const pad = { top: 44, right: 52, bottom: 34, left: 44 };
     const pw = panelW - pad.left - pad.right;
     const ph = height - pad.top - pad.bottom;
     const x0 = xOff + pad.left;
@@ -321,7 +321,7 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
 
     // Title & right badge
     ctx.fillStyle = '#0F172A';
-    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.font = `600 10.8px ${FONT_SANS}`;
     ctx.textAlign = 'left';
     ctx.fillText(title, x0, 35);
 
@@ -337,24 +337,35 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
 
     const tMinNs = zoomData.tStart * 1e9;
     const tMaxNs = zoomData.tEnd * 1e9;
-    const spanNs = Math.max(20, tMaxNs - tMinNs);
+    const spanNs = Math.max(10, tMaxNs - tMinNs);
     const xScale = (tNs) => x0 + ((tNs - tMinNs) / spanNs) * pw;
     const yV = (v) => y0 + ph - (Math.max(0, Math.min(vin * 1.08, v)) / (vin * 1.08)) * ph;
 
-    let iMinVal = 0;
-    let iMaxVal = 0;
+    // Auto-scale current Y-axis strictly to the visible data range so waveforms fill the height!
+    let iMinVal = Infinity;
+    let iMaxVal = -Infinity;
     for (const p of pts) {
       if (p.iLr < iMinVal) iMinVal = p.iLr;
       if (p.iLm < iMinVal) iMinVal = p.iLm;
       if (p.iLr > iMaxVal) iMaxVal = p.iLr;
       if (p.iLm > iMaxVal) iMaxVal = p.iLm;
     }
-    const iAbs = Math.max(0.5, Math.abs(iMinVal), Math.abs(iMaxVal)) * 1.22;
-    const yI = (iVal) => y0 + ph / 2 - (iVal / iAbs) * (ph * 0.44);
+    const iSpanRaw = Math.max(0.08, iMaxVal - iMinVal);
+    const iPad = Math.max(0.03, iSpanRaw * 0.24);
+    const iBot = iMinVal - iPad;
+    const iTop = iMaxVal + iPad;
+    const iSpan = Math.max(1e-6, iTop - iBot);
+    const yI = (iVal) => y0 + ph - ((iVal - iBot) / iSpan) * ph;
 
-    // Subtle gridlines
-    drawGridLine(ctx, x0, y0 + ph / 2, x0 + pw, y0 + ph / 2, '#E2E8F0', [3, 3]);
+    // Subtle horizontal gridlines (25%, 50%, 75%) & Vin ceiling & 0A line if in range
+    for (let g = 1; g <= 3; g++) {
+      const gy = y0 + (g / 4) * ph;
+      drawGridLine(ctx, x0, gy, x0 + pw, gy, '#F1F5F9', [3, 3]);
+    }
     drawGridLine(ctx, x0, yV(vin), x0 + pw, yV(vin), '#DBEAFE', [3, 3]);
+    if (iBot < 0 && iTop > 0) {
+      drawGridLine(ctx, x0, yI(0), x0 + pw, yI(0), '#CBD5E1', [4, 3]);
+    }
 
     // Shaded active dead-time region [0, tdNs]
     const xTd0 = Math.max(x0, xScale(0));
@@ -365,7 +376,7 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
     }
 
     // Soft shaded gap where iLm > iLr (shows secondary conduction before ZCS / Cds_sr discharge after S1 OFF)
-    ctx.fillStyle = 'rgba(13, 148, 136, 0.14)';
+    ctx.fillStyle = 'rgba(13, 148, 136, 0.16)';
     ctx.beginPath();
     pts.forEach((pt, idx) => {
       const x = xScale(pt.t * 1e9);
@@ -395,7 +406,7 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
     // iLm trace (dashed emerald)
     ctx.save();
     ctx.strokeStyle = '#059669';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.7;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
     pts.forEach((pt, idx) => {
@@ -409,7 +420,7 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
 
     // iLr trace (solid teal)
     ctx.strokeStyle = '#0D9488';
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     pts.forEach((pt, idx) => {
       const x = xScale(pt.t * 1e9);
@@ -445,7 +456,6 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
       const frac = Math.max(0, Math.min(1, hoverInfo.frac));
       const tHoverNs = tMinNs + frac * spanNs;
       const hx = xScale(tHoverNs);
-      // Find nearest point
       let best = pts[0];
       let bestD = Infinity;
       for (const p of pts) {
@@ -470,18 +480,23 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
       ctx.fillText(tipTxt, tx + 5, ty + 11.5);
     }
 
-    // Y ticks
+    // Left Y ticks (Voltage)
     ctx.font = `500 9.5px ${FONT_MONO}`;
     ctx.fillStyle = '#1D4ED8';
     ctx.textAlign = 'right';
     ctx.fillText(`${Math.round(vin)}V`, x0 - 5, yV(vin) + 3);
     ctx.fillText('0V', x0 - 5, y0 + ph + 3);
 
+    // Right Y ticks (Auto-scaled Current matching exact visible range!)
+    const fmtAmp = (val) => `${val > 0.004 ? '+' : ''}${val.toFixed(2)}A`;
     ctx.fillStyle = '#0D9488';
     ctx.textAlign = 'left';
-    ctx.fillText(`+${iAbs.toFixed(1)}A`, x0 + pw + 4, y0 + 10);
-    ctx.fillText('0A', x0 + pw + 4, y0 + ph / 2 + 3);
-    ctx.fillText(`-${iAbs.toFixed(1)}A`, x0 + pw + 4, y0 + ph - 2);
+    for (let j = 0; j <= 3; j++) {
+      const f = j / 3;
+      const val = iTop - f * iSpan;
+      const ty = y0 + f * ph + (j === 0 ? 9 : j === 3 ? -1 : 3);
+      ctx.fillText(fmtAmp(val), x0 + pw + 4, ty);
+    }
 
     // X ticks
     ctx.fillStyle = '#475569';
@@ -499,10 +514,10 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
   const z21 = result.waveforms?.zoomTd21;
   const z12 = result.waveforms?.zoomTd12;
   const badge21 = z21 ? `Vds1_on=${z21.vDs1On.toFixed(0)}V` : '';
-  const badge12 = z12 ? `ΔiLr=-${z12.iLrDrop.toFixed(2)}A · 步階 ${z12.iSecStep.toFixed(1)}A` : '';
+  const badge12 = z12 ? `ΔiLr=-${z12.iLrDrop.toFixed(2)}A` : '';
 
   drawSubPanel(0, 0, 'td(S2→S1) 放大（左右各延伸 td/2）', badge21, z21, params.td21_ns, true);
-  drawSubPanel(1, panelW + gap, 'td(S1→S2) 放大（S1 OFF 前 → S2 ON 後）', badge12, z12, params.td12_ns, false);
+  drawSubPanel(1, panelW + gap, 'td(S1→S2) 放大（左右各延伸 td/2）', badge12, z12, params.td12_ns, false);
 }
 
 /**

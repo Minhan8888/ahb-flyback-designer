@@ -1570,14 +1570,14 @@ export function solveOperatingPoint(params, opPoint = {}) {
       points: pts21
     };
 
-    // --- Zoom Window 2: td(S1 -> S2) ---
-    const preMargin12 = Math.min(ton1 * 0.40, Math.max(150e-9, td12 * 2.2));
-    const tStart12 = -preMargin12;
-    const postMargin12 = Math.min(ton2 * 0.35, Math.max(260e-9, td12 * 3.5, tExtraS2 + 180e-9));
+    // --- Zoom Window 2: td(S1 -> S2) (extend td12 / 2 on left & right of [0, td12]) ---
+    const halfTd12 = 0.5 * td12;
+    const tStart12 = -Math.min(ton1 * 0.45, halfTd12);
+    const postMargin12 = Math.min(ton2 * 0.45, halfTd12);
     const tEnd12 = td12 + postMargin12;
     const pts12 = [];
 
-    const nPre12 = 60;
+    const nPre12 = 56;
     for (let i = 0; i <= nPre12; i++) {
       const tRel = tStart12 + (i / nPre12) * (0 - tStart12);
       const tau = Math.max(0, Math.min(ton1, ton1 + tRel));
@@ -1585,9 +1585,10 @@ export function solveOperatingPoint(params, opPoint = {}) {
       pts12.push({ t: tRel, vSw: p.vSw, iLr: p.iLr, iLm: p.iLm, iSec: p.iSec, vDsSr: p.vDsSr });
     }
     const dt12Span = td12 + tExtraS2;
-    const nDt12 = 88;
+    const dt12VisibleEnd = Math.min(dt12Span, tEnd12);
+    const nDt12 = 96;
     for (let i = 1; i <= nDt12; i++) {
-      const tRel = (i / nDt12) * dt12Span;
+      const tRel = (i / nDt12) * dt12VisibleEnd;
       const trPt = interpTrace(dt12Sim.trace, tRel) || sampleDt12Trace(tRel);
       pts12.push({
         t: tRel,
@@ -1599,7 +1600,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
       });
     }
     const postRem12 = Math.max(0, tEnd12 - dt12Span);
-    const nPost12 = 80;
+    const nPost12 = 56;
     if (postRem12 > 1e-11) {
       for (let i = 1; i <= nPost12; i++) {
         const tau = (i / nPost12) * postRem12;

@@ -1477,8 +1477,8 @@ function bindEvents() {
       const rect = canvasEl.getBoundingClientRect();
       const gap = 26;
       const panelW = (rect.width - gap) / 2;
-      const padL = 46;
-      const padR = 46;
+      const padL = 44;
+      const padR = 52;
       const pw = Math.max(1, panelW - padL - padR);
       const x = e.clientX - rect.left;
       let panel = null;

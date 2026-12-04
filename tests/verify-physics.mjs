@@ -132,8 +132,8 @@ console.log('\n========== Testing Cds_sr Impact on Waveforms, Ringing & Dead Tim
   const z12 = rLarge.waveforms.zoomTd12;
   assert(z21 && z21.points.length > 100 && Math.abs(z21.tStart + 0.5 * z21.td) < 1e-10 && Math.abs(z21.tEnd - 1.5 * z21.td) < 1e-10,
     `zoomTd21 spans [-td21/2, +1.5*td21] (${(z21.tStart * 1e9).toFixed(0)}ns to +${(z21.tEnd * 1e9).toFixed(0)}ns for td21=${(z21.td * 1e9).toFixed(0)}ns)`);
-  assert(z12 && z12.points.length > 100 && z12.tStart < -100e-9 && z12.tEnd > z12.td + 180e-9,
-    `zoomTd12 covers before S1 OFF (${(z12.tStart * 1e9).toFixed(0)}ns) through S2 ON (${(z12.td * 1e9).toFixed(0)}ns) to +${(z12.tEnd * 1e9).toFixed(0)}ns`);
+  assert(z12 && z12.points.length > 100 && Math.abs(z12.tStart + 0.5 * z12.td) < 1e-10 && Math.abs(z12.tEnd - 1.5 * z12.td) < 1e-10,
+    `zoomTd12 spans [-td12/2, +1.5*td12] (${(z12.tStart * 1e9).toFixed(0)}ns to +${(z12.tEnd * 1e9).toFixed(0)}ns for td12=${(z12.td * 1e9).toFixed(0)}ns)`);
   assert(!z21.points.some(p => Number.isNaN(p.vSw) || Number.isNaN(p.iLr)) && !z12.points.some(p => Number.isNaN(p.vSw) || Number.isNaN(p.iLr)),
     `zoomTd21 and zoomTd12 contain no NaNs`);
 }
