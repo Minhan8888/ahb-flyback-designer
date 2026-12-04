@@ -1,7 +1,9 @@
 /**
  * AHB Flyback Engineering Workbench — 2-Page Application Controller
- *  - Page 1 (#page-design): Spec -> Multi-Point Optimized Component Synthesis (Optimal + Commercial E12)
- *  - Page 2 (#page-verify): Re-enter Actual Selected Components -> Key Voltages/Currents, 1-Cycle Waveforms, ZVS/Loss
+ *  - Page 1 (#page-design): Spec (incl. SR Voltage Rating, Cds1/2, Cds_sr; NO fixed Dmax or Lr/Lm)
+ *                           -> Free-Search Multi-Point Optimal Component Synthesis
+ *  - Page 2 (#page-verify): Re-enter Actual Selected Components -> Key Voltages/Currents,
+ *                           5-Channel 1-Cycle Waveforms (incl. Vds_sr Lr-Cds_sr ringing), ZVS/Loss
  */
 
 import {
@@ -32,10 +34,10 @@ import {
 
 // ---------- Application State ----------
 const state = {
-  activePage: 'page-design', // 'page-design' | 'page-verify'
+  activePage: 'page-design',
   presetKey: 'pd65_gan',
 
-  // Page 1: Specifications & Optimization Inputs
+  // Page 1: Specifications & Optimization Inputs (NO fixed Dmax or Lr/Lm!)
   spec: {
     outputMode: 'multi',
     controlMode: 'variable_freq',
@@ -48,9 +50,6 @@ const state = {
     fsNom: 130,
     fsMin: 65,
     fsMax: 240,
-    dMaxTarget: 0.42,
-    lrLmRatio: 0.06,
-    kRes: 0.92,
     zvsMarginI: 0.35,
     voRipplePct: 1.0,
     swTech: 'gan',
@@ -61,6 +60,8 @@ const state = {
     rectType: 'sr',
     rectPresetId: 'sr_100v_4m',
     rect: null,
+    rectVMaxRated: 100,
+    rectDeratingPct: 80,
     tjRect: 85,
     coreId: 'eq25',
     cStray: 15,
@@ -69,10 +70,10 @@ const state = {
     esrCr: 0.025,
     esrCo: 0.018
   },
-  optObjective: 'efficiency', // 'efficiency' | 'zvs_margin' | 'compact'
+  optObjective: 'efficiency',
   optResult: null,
 
-  // Page 2: Actual Selected Component Parameters (Independently Editable!)
+  // Page 2: Independently Editable Actual Selected Component Parameters
   actual: {
     controlMode: 'variable_freq',
     fsNom: 130,
@@ -80,12 +81,12 @@ const state = {
     fsMax: 240,
     kRes: 0.92,
     zvsMarginI: 0.35,
-    N: 8.0,
-    Np: 24,
-    Ns: 3,
-    Lm_uH: 426,
-    Lr_uH: 25.6,
-    Cr_nF: 30.9,
+    N: 6.5,
+    Np: 26,
+    Ns: 4,
+    Lm_uH: 327,
+    Lr_uH: 13.1,
+    Cr_nF: 47,
     Co_uF: 200,
     coreId: 'eq25',
     rAcPri: 0.28,
@@ -93,8 +94,8 @@ const state = {
     esrCr: 0.025,
     esrCo: 0.018,
     cStray: 15,
-    td21_ns: 163,
-    td12_ns: 45,
+    td21_ns: 130,
+    td12_ns: 50,
     swTech: 'gan',
     swPresetId: 'gan_650v_150m',
     sw1: null,
@@ -103,10 +104,11 @@ const state = {
     rectType: 'sr',
     rectPresetId: 'sr_100v_4m',
     rect: null,
+    rectVMaxRated: 100,
+    rectDeratingPct: 80,
     tjRect: 85
   },
 
-  // Page 2 Test Operating Point & View State
   opVin: 390,
   opLoadPct: 100,
   activePdoIndex: 3,
@@ -237,9 +239,6 @@ function loadPreset(key) {
     fsNom: p.fsNom,
     fsMin: p.fsMin,
     fsMax: p.fsMax,
-    dMaxTarget: p.dMaxTarget,
-    lrLmRatio: p.lrLmRatio,
-    kRes: p.kRes,
     zvsMarginI: p.zvsMarginI,
     voRipplePct: p.voRipplePct,
     swTech: swObj.tech,
@@ -250,6 +249,8 @@ function loadPreset(key) {
     rectType: rectObj.type,
     rectPresetId: rectObj.id,
     rect: { ...rectObj },
+    rectVMaxRated: p.rectVMaxRated || rectObj.vMax || 100,
+    rectDeratingPct: p.rectDeratingPct || 80,
     tjRect: p.tjRect,
     coreId: p.coreId,
     cStray: p.cStray,
@@ -264,10 +265,10 @@ function loadPreset(key) {
   state.activePdoIndex = p.activePdoIndex ?? (p.pdos.length - 1);
 
   syncPage1UiFromState();
-  runPage1Optimization(true); // also seed Page 2 with the newly optimized baseline!
+  runPage1Optimization(true);
 }
 
-// ---------- Page 1: Run Spec Optimization ----------
+// ---------- Page 1: Run Free-Search Spec Optimization ----------
 function runPage1Optimization(alsoSeedPage2 = false) {
   state.optResult = optimizeDesignFromSpec(state.spec, state.optObjective);
   renderPage1Results();
@@ -279,9 +280,6 @@ function runPage1Optimization(alsoSeedPage2 = false) {
   }
 }
 
-/**
- * Copy either 'optimal' or 'commercial' synthesized design from Page 1 into Page 2's actual parts.
- */
 function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
   if (!state.optResult) return;
   const chosen = mode === 'commercial' ? state.optResult.commercial.synth : state.optResult.optimal.synth;
@@ -317,12 +315,13 @@ function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
     rectType: state.spec.rectType,
     rectPresetId: state.spec.rectPresetId,
     rect: { ...state.spec.rect },
+    rectVMaxRated: state.spec.rectVMaxRated,
+    rectDeratingPct: state.spec.rectDeratingPct,
     tjRect: state.spec.tjRect
   };
 
   state.opVin = Math.min(state.spec.vinMax, Math.max(state.spec.vinMin, state.spec.vinNom));
   if (state.spec.outputMode === 'multi' && state.spec.pdos.length > 0) {
-    // Select highest voltage PDO by default
     let maxIdx = 0;
     state.spec.pdos.forEach((p, idx) => {
       if (p.vo >= state.spec.pdos[maxIdx].vo) maxIdx = idx;
@@ -341,6 +340,7 @@ function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
 // ---------- Page 1 UI Sync & Rendering ----------
 function syncPage1UiFromState() {
   const s = state.spec;
+  const isSr = s.rectType === 'sr';
   $('preset-select').value = state.presetKey;
 
   document.querySelectorAll('[data-output-mode]').forEach(b => b.classList.toggle('active', b.dataset.outputMode === s.outputMode));
@@ -362,13 +362,20 @@ function syncPage1UiFromState() {
   $('p1-fs-max').value = s.fsMax;
   $('p1-fs-min').disabled = s.controlMode === 'fixed_freq';
   $('p1-fs-max').disabled = s.controlMode === 'fixed_freq';
-  $('p1-dmax').value = s.dMaxTarget;
-  $('p1-lrlm').value = s.lrLmRatio;
   $('p1-ripple').value = s.voRipplePct;
   $('p1-zvs-margin').value = s.zvsMarginI;
 
   populateDeviceDropdown('p1-select-sw', SWITCH_LIBRARY[s.swTech], s.swPresetId);
+  $('p1-cds1').value = s.sw1.coTr;
+  $('p1-cds2').value = s.sw2.coTr;
+
   populateDeviceDropdown('p1-select-rect', RECTIFIER_LIBRARY[s.rectType], s.rectPresetId);
+  $('p1-lbl-vrated').textContent = isSr ? 'SR 耐壓' : '二極體耐壓';
+  $('p1-lbl-cdssr').textContent = isSr ? 'Cds_sr' : 'Cd';
+  $('p1-sr-vrated').value = s.rectVMaxRated;
+  $('p1-sr-derate').value = s.rectDeratingPct;
+  $('p1-cds-sr').value = s.rect.cd;
+
   $('p1-select-core').value = s.coreId;
 
   renderPage1PdoEditor();
@@ -415,13 +422,29 @@ function renderPage1Results() {
 
   const { synth: optS, rMin, rNom, rMax } = opt.optimal;
   const { synth: commS, rNom: rComm } = opt.commercial;
+  const isSr = state.spec.rectType === 'sr';
+  const secCapName = isSr ? 'Cds_sr' : 'Cd';
+  const secDevName = isSr ? 'SR MOSFET' : '二極體 D';
   const objNames = { efficiency: '最高效率', zvs_margin: 'ZVS 寬裕度', compact: '體積／高頻' };
 
   $('p1-opt-summary-note').innerHTML = `
-    <strong>已完成 ${opt.evaluated} 組多參數搜尋（目標：${objNames[opt.objective]}）</strong><br/>
-    最佳化基準工況：<span class="mono">${opt.voMax}V / ${opt.ioAtVoMax}A (${(opt.voMax * opt.ioAtVoMax).toFixed(1)}W)</span><br/>
-    收斂目標：<span class="mono">Dmax=${opt.tunedTargets.dMaxTarget.toFixed(2)} · fs=${opt.tunedTargets.fsNom}kHz · ZVS裕度=${opt.tunedTargets.zvsMarginI}A</span>
+    <strong>已自由搜尋 ${opt.evaluated} 組設計點（目標：${objNames[opt.objective]}）</strong><br/>
+    基準工況：<span class="mono">${opt.voMax}V / ${opt.ioAtVoMax}A (${(opt.voMax * opt.ioAtVoMax).toFixed(1)}W)</span><br/>
+    自動求得：<span class="mono">Dmax=${(opt.tunedTargets.dMaxDerived * 100).toFixed(1)}% · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}% · N=${optS.N}</span><br/>
+    ${secDevName} 耐壓上限：<span class="mono">${opt.srConstraint.vAllowed.toFixed(0)}V (${opt.srConstraint.deratingPct}%×${opt.srConstraint.vRated}V)</span>
   `;
+
+  // SR Voltage Constraint Alert
+  const alertEl = $('p1-sr-alert');
+  if (!opt.srConstraint.met) {
+    alertEl.style.display = 'flex';
+    alertEl.innerHTML = `
+      <span class="advice-tag">耐壓超限</span>
+      <span>在目前 Vin_max (${state.spec.vinMax}V) 與 Vo_max (${opt.voMax}V) 規格下，計入 Lr–${secCapName} 振鈴過衝後二次側峰值電壓達 <strong>${opt.srConstraint.vPeakMax.toFixed(1)} V</strong>，超出所設定的降額上限 <strong>${opt.srConstraint.vAllowed.toFixed(0)} V</strong> (${opt.srConstraint.deratingPct}% × ${opt.srConstraint.vRated}V)。建議將 ${secDevName} 耐壓提高至至少 <strong>${opt.srConstraint.minRecommendedRatedV} V</strong>。</span>
+    `;
+  } else {
+    alertEl.style.display = 'none';
+  }
 
   // KPI cards
   $('p1-kpi-eff').textContent = `${rNom.losses.efficiency.toFixed(2)}%`;
@@ -430,35 +453,35 @@ function renderPage1Results() {
   const allFullZvs = [rMin, rNom, rMax].every(r => r.zvs.s1.zvsStatus === 'full' && r.zvs.s2.zvsStatus === 'full');
   const worstZvs = [rMin, rNom, rMax].some(r => r.zvs.s1.zvsStatus === 'hard') ? 'hard' : (allFullZvs ? 'full' : 'partial');
   $('p1-kpi-zvs-badge').innerHTML = statusBadgeHtml(worstZvs, allFullZvs ? '全輸入電壓 FULL ZVS' : undefined);
-  $('p1-kpi-zvs-sub').textContent = `Vin_max S1 能量裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`;
+  $('p1-kpi-zvs-sub').textContent = `計入 ${secCapName}/N²=${rNom.capacitances.cdReflected_pF.toFixed(1)}pF · 裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`;
 
   $('p1-kpi-tank').textContent = `${optS.Lm_uH}µH / ${optS.Lr_uH}µH / ${optS.Cr_nF}nF`;
-  $('p1-kpi-fr').textContent = `fr = ${optS.fr_kHz.toFixed(1)} kHz · N = ${optS.N.toFixed(2)} (${optS.Np}:${optS.Ns})`;
+  $('p1-kpi-fr').textContent = `N=${optS.N.toFixed(2)} (${optS.Np}:${optS.Ns}) · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}%`;
 
   const magOk = !rMin.magnetics.saturated && !rNom.magnetics.saturated && !rMax.magnetics.saturated;
-  $('p1-kpi-mag-badge').innerHTML = magOk && rNom.timing.secReachedZcs
-    ? '<span class="badge badge-ok">● 磁密安全 · 次級 ZCS</span>'
-    : !magOk
-      ? '<span class="badge badge-err">▲ 磁芯接近飽和</span>'
-      : '<span class="badge badge-warn">◐ 次級非 ZCS</span>';
-  $('p1-kpi-mag-sub').textContent = `Bpeak = ${rMax.magnetics.bPeak_T.toFixed(3)} T · 氣隙 lg ≈ ${rNom.magnetics.airGap_mm.toFixed(2)} mm`;
+  const srOk = opt.srConstraint.met;
+  $('p1-kpi-mag-badge').innerHTML = (magOk && srOk)
+    ? '<span class="badge badge-ok">● 耐壓與磁密皆合規</span>'
+    : !srOk
+      ? '<span class="badge badge-err">▲ 二次側耐壓不足</span>'
+      : '<span class="badge badge-err">▲ 磁芯接近飽和</span>';
+  $('p1-kpi-mag-sub').textContent = `Vsr_pk=${opt.srConstraint.vPeakMax.toFixed(1)}V (≤${opt.srConstraint.vAllowed.toFixed(0)}V) · Bpk=${rMax.magnetics.bPeak_T.toFixed(3)}T`;
 
   $('p1-comm-eff-badge').textContent = `商用標準值 (E12) 預估效率：${rComm.losses.efficiency.toFixed(2)}%（差異 ${(rComm.losses.efficiency - rNom.losses.efficiency).toFixed(2)}%）`;
 
   // Optimal Component Recommendation Table
   const vCrRated = Math.ceil((rMax.voltages.vCrMax * 1.4) / 50) * 50;
-  const vDRated = Math.ceil((rMax.voltages.vDiodeMax * 1.35) / 10) * 10;
   const vSwRated = Math.ceil((state.spec.vinMax * 1.35) / 50) * 50;
   const rows = [
-    ['變壓器匝比 N (Np : Ns)', `${optS.N.toFixed(2)} : 1 (${optS.Np}T : ${optS.Ns}T)`, `${commS.N.toFixed(2)} : 1 (${commS.Np}T : ${commS.Ns}T)`, `Bpeak=${rMax.magnetics.bPeak_T.toFixed(3)}T (<${rNom.magnetics.bSat_T}T)`, `依 Dmax 與 Vin_min 平衡反激電壓`],
-    ['激磁電感 Lm', `${optS.Lm_uH.toFixed(0)} µH`, `${commS.Lm_uH.toFixed(0)} µH`, `Ipk=${rMax.currents.iLmMax.toFixed(2)}A · 氣隙 lg≈${rNom.magnetics.airGap_mm.toFixed(2)}mm`, `保證 Vin_max 下具足夠負向 ZVS 電流`],
-    ['諧振／漏感 Lr', `${optS.Lr_uH.toFixed(1)} µH`, `${commS.Lr_uH.toFixed(1)} µH`, `Irms=${rMin.currents.iPriRms.toFixed(2)}A (約 ${(optS.Lr_uH / optS.Lm_uH * 100).toFixed(1)}% Lm)`, `變壓器整合漏感或外加諧振電感`],
+    ['變壓器匝比 N (Np : Ns)', `${optS.N.toFixed(2)} : 1 (${optS.Np}T : ${optS.Ns}T)`, `${commS.N.toFixed(2)} : 1 (${commS.Np}T : ${commS.Ns}T)`, `Dmax=${(rMin.timing.D * 100).toFixed(1)}% · Bpeak=${rMax.magnetics.bPeak_T.toFixed(3)}T`, `依 ${secDevName} 耐壓 (${opt.srConstraint.vRated}V) 自動最佳化`],
+    ['激磁電感 Lm', `${optS.Lm_uH.toFixed(0)} µH`, `${commS.Lm_uH.toFixed(0)} µH`, `Ipk=${rMax.currents.iLmMax.toFixed(2)}A · 氣隙 lg≈${rNom.magnetics.airGap_mm.toFixed(2)}mm`, `計入 Cds1+Cds2+${secCapName}/N² (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)`],
+    ['諧振／漏感 Lr', `${optS.Lr_uH.toFixed(1)} µH`, `${commS.Lr_uH.toFixed(1)} µH`, `Lr/Lm=${(optS.Lr_uH / optS.Lm_uH * 100).toFixed(1)}% · Irms=${rMin.currents.iPriRms.toFixed(2)}A`, `自動最佳化漏感比兼顧效率與振鈴`],
     ['諧振電容 Cr', `${optS.Cr_nF.toFixed(1)} nF`, `${commS.Cr_nF} nF (E12)`, `Vpk=${rMax.voltages.vCrMax.toFixed(0)}V (建議 ≥${vCrRated}V C0G/Film)`, `調諧 fr=${optS.fr_kHz.toFixed(1)}kHz 達成次級 ZCS`],
     ['輸出電容 Co', `${optS.Co_uF.toFixed(0)} µF`, `${commS.Co_uF} µF (標準值)`, `Ico_rms=${rNom.currents.iCoRms.toFixed(2)}A · ΔVo≈${rNom.voltages.vOutRipplePP_mV.toFixed(0)}mVpp`, `滿足 ≤ ${state.spec.voRipplePct}% 輸出漣波規格`],
-    ['死區時間 td21 (S2→S1)', `${optS.td21_ns} ns`, `${commS.td21_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s1.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s1.tdMax ? Math.round(rNom.zvs.s1.tdMax * 1e9) : '∞'} ns]`, `計入 Cds1+Cds2+Cd/N² (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)`],
-    ['死區時間 td12 (S1→S2)', `${optS.td12_ns} ns`, `${commS.td12_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s2.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s2.tdMax ? Math.round(rNom.zvs.s2.tdMax * 1e9) : '∞'} ns]`, `緊貼 td_min 降 GaN 3Q / 體二極體損耗`],
-    ['主開關 S1 / S2', state.spec.sw1.name, `耐壓 ≥ ${vSwRated} V`, `Is1=${rMin.currents.iS1Rms.toFixed(2)}A / Is2=${rMin.currents.iS2Rms.toFixed(2)}A`, `切換損耗 ${rNom.losses.pSwTotal.toFixed(2)}W · 導通 ${rNom.losses.pCondTotal.toFixed(2)}W`],
-    ['二次側整流 D / SR', state.spec.rect.name, `耐壓 ≥ ${vDRated} V`, `VD_max=${rMax.voltages.vDiodeMax.toFixed(0)}V · Isec_rms=${rNom.currents.iSecRms.toFixed(2)}A`, `Cd=${state.spec.rect.cd}pF (反射 ${rNom.capacitances.cdReflected_pF.toFixed(1)}pF)`]
+    ['死區時間 td21 (S2→S1)', `${optS.td21_ns} ns`, `${commS.td21_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s1.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s1.tdMax ? Math.round(rNom.zvs.s1.tdMax * 1e9) : '∞'} ns]`, `已計入 ${secCapName}/N² 充放電時間`],
+    ['死區時間 td12 (S1→S2)', `${optS.td12_ns} ns`, `${commS.td12_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s2.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s2.tdMax ? Math.round(rNom.zvs.s2.tdMax * 1e9) : '∞'} ns]`, `緊貼 td_min 降第三象限／體二極體損耗`],
+    ['主開關 S1 / S2', `${state.spec.sw1.name}`, `耐壓 ≥ ${vSwRated} V`, `Cds1=${state.spec.sw1.coTr}pF / Cds2=${state.spec.sw2.coTr}pF`, `Is1=${rMin.currents.iS1Rms.toFixed(2)}A / Is2=${rMin.currents.iS2Rms.toFixed(2)}A`],
+    [`二次側 ${secDevName}`, `${state.spec.rect.name}`, `限定 ${opt.srConstraint.vRated}V (降額 ${opt.srConstraint.vAllowed.toFixed(0)}V)`, `Vpk=${rMax.srCheck.vPeak.toFixed(1)}V (+${rMax.srCheck.overshootV.toFixed(1)}V 振鈴)`, `${secCapName}=${state.spec.rect.cd}pF (f_ring=${rNom.srCheck.fRing_MHz.toFixed(1)}MHz)`]
   ];
 
   $('p1-table-optimal-bom').innerHTML = `
@@ -487,7 +510,7 @@ function renderPage1Results() {
   // Optimal SVG Preview
   renderAhbSchematic($('p1-schematic-container'), { ...state.spec, ...optS }, rNom, null);
 
-  // Full-Line Check Table (Vin_min / Vin_nom / Vin_max)
+  // Full-Line Check Table (compact for 1280px fit)
   const linePoints = [
     { label: `Vin_min (${state.spec.vinMin}V)`, r: rMin },
     { label: `Vin_nom (${state.spec.vinNom}V)`, r: rNom },
@@ -496,14 +519,14 @@ function renderPage1Results() {
   $('p1-table-line-check').innerHTML = `
     <thead>
       <tr>
-        <th>輸入工況 (${opt.voMax}V/${opt.ioAtVoMax}A)</th>
+        <th>工況 (${opt.voMax}V/${opt.ioAtVoMax}A)</th>
         <th class="num">fs (kHz)</th>
         <th class="num">D (%)</th>
         <th class="num">VCr_max</th>
-        <th class="num">VD_max</th>
+        <th class="num">Vsr_pk</th>
         <th class="num">Ipri_rms</th>
-        <th>S1 / S2 ZVS</th>
-        <th class="num">總損耗</th>
+        <th>ZVS</th>
+        <th class="num">損耗</th>
         <th class="num">效率 η</th>
       </tr>
     </thead>
@@ -512,14 +535,15 @@ function renderPage1Results() {
         const bothOk = lp.r.zvs.s1.zvsStatus === 'full' && lp.r.zvs.s2.zvsStatus === 'full';
         const zvsCell = bothOk
           ? statusBadgeHtml('full', 'S1/S2 OK')
-          : `${statusBadgeHtml(lp.r.zvs.s1.zvsStatus, `S1:${lp.r.zvs.s1.zvsStatus.toUpperCase()}`)}`;
+          : statusBadgeHtml(lp.r.zvs.s1.zvsStatus, `S1:${lp.r.zvs.s1.zvsStatus.toUpperCase()}`);
+        const srStyle = lp.r.srCheck.passed ? '' : 'color:#DC2626; font-weight:700;';
         return `
         <tr>
           <td><strong>${lp.label}</strong></td>
           <td class="num">${lp.r.timing.fs_kHz.toFixed(1)}</td>
           <td class="num">${(lp.r.timing.D * 100).toFixed(1)}%</td>
           <td class="num">${lp.r.voltages.vCrMax.toFixed(0)} V</td>
-          <td class="num">${lp.r.voltages.vDiodeMax.toFixed(0)} V</td>
+          <td class="num" style="${srStyle}">${lp.r.voltages.vDiodePeakWithRing.toFixed(1)} V</td>
           <td class="num">${lp.r.currents.iPriRms.toFixed(2)} A</td>
           <td>${zvsCell}</td>
           <td class="num">${lp.r.losses.pLossTotal.toFixed(2)} W</td>
@@ -533,6 +557,7 @@ function renderPage1Results() {
 // ---------- Page 2 UI Sync & Recomputation ----------
 function syncPage2UiFromState() {
   const a = state.actual;
+  const isSr = a.rectType === 'sr';
 
   $('in-np').value = a.Np;
   $('in-ns').value = a.Ns;
@@ -555,7 +580,8 @@ function syncPage2UiFromState() {
   document.querySelectorAll('[data-sw-tech]').forEach(b => b.classList.toggle('active', b.dataset.swTech === a.swTech));
   populateDeviceDropdown('select-sw-preset', SWITCH_LIBRARY[a.swTech], a.swPresetId);
   $('in-sw-rdson').value = +(a.sw1.rdsOn25 * 1000).toFixed(1);
-  $('in-sw-cotr').value = a.sw1.coTr;
+  $('in-sw1-cotr').value = a.sw1.coTr;
+  $('in-sw2-cotr').value = a.sw2.coTr;
   $('in-sw-coer').value = a.sw1.coEr;
   $('in-sw-qg').value = a.sw1.qg;
   $('in-sw-tf').value = a.sw1.tf;
@@ -566,8 +592,12 @@ function syncPage2UiFromState() {
 
   document.querySelectorAll('[data-rect-type]').forEach(b => b.classList.toggle('active', b.dataset.rectType === a.rectType));
   populateDeviceDropdown('select-rect-preset', RECTIFIER_LIBRARY[a.rectType], a.rectPresetId);
+  $('p2-lbl-cdssr').textContent = isSr ? 'Cds_sr' : 'Cd';
+  $('p2-lbl-vrated').textContent = isSr ? 'SR 耐壓' : '二極體耐壓';
   $('in-rect-cd').value = a.rect.cd;
-  if (a.rect.type === 'sr') {
+  $('in-rect-vrated').value = a.rectVMaxRated;
+  $('in-rect-derate').value = a.rectDeratingPct;
+  if (isSr) {
     $('wrap-rect-vf').style.display = 'none';
     $('wrap-rect-rdson').style.display = 'flex';
     $('in-rect-rdson').value = +(a.rect.rdsOn25 * 1000).toFixed(2);
@@ -584,7 +614,6 @@ function syncPage2UiFromState() {
   $('p2-fs-min').disabled = a.controlMode === 'fixed_freq';
   $('p2-fs-max').disabled = a.controlMode === 'fixed_freq';
 
-  // Operating point controls
   syncPage2OpBar();
   updatePage2OptimalHintsAndBanner();
 }
@@ -638,14 +667,18 @@ function updatePage2OptimalHintsAndBanner() {
   if (Math.abs(a.Cr_nF - optS.Cr_nF) > 0.05) diffs.push(`Cr (${a.Cr_nF} vs ${optS.Cr_nF}nF)`);
   if (Math.abs(a.Co_uF - optS.Co_uF) > 1) diffs.push(`Co (${a.Co_uF} vs ${optS.Co_uF}µF)`);
   if (Math.abs(a.td21_ns - optS.td21_ns) > 1) diffs.push(`td21 (${a.td21_ns} vs ${optS.td21_ns}ns)`);
+  if (Math.abs(a.rect.cd - state.spec.rect.cd) > 1) {
+    const capName = a.rectType === 'sr' ? 'Cds_sr' : 'Cd';
+    diffs.push(`${capName} (${a.rect.cd} vs ${state.spec.rect.cd}pF)`);
+  }
 
   const banner = $('p2-sync-banner');
   if (diffs.length > 0) {
     banner.classList.add('modified');
-    $('p2-sync-text').innerHTML = `<strong>實選零件模式（已調整）：</strong> ${diffs.join(' · ')} — 下方電壓、電流與波形皆已依您的實選數值即時重算。`;
+    $('p2-sync-text').innerHTML = `<strong>實選零件模式（已調整）：</strong> ${diffs.join(' · ')} — 下方電壓、電流、Lr-Cds_sr 振鈴與一週期波形皆已即時重算。`;
   } else {
     banner.classList.remove('modified');
-    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改手邊現有零件值（如標準電容 Cr 或實測漏感 Lr）以檢視波形變化。`;
+    $('p2-sync-text').innerHTML = `目前數值與<strong>頁面 1 理論最佳值</strong>一致。請在左側自由修改實際料號數值（含 Cds1/2、Cds_sr、Cr、Lm、Lr）以檢視波形與應力變化。`;
   }
 }
 
@@ -670,11 +703,12 @@ function recomputePage2() {
   state.lastEffCurves = sweepLoadEfficiency(params, vo, ioMax);
   state.lastPdoResults = state.spec.outputMode === 'multi' ? evaluateAllPdos(params, state.opVin) : [];
 
+  const secCapName = params.rect.type === 'sr' ? 'Cds_sr' : 'Cd';
+
   $('op-active-badge').textContent = `${label} × ${state.opLoadPct}% (${(vo * io).toFixed(1)} W) @ ${Math.round(state.opVin)}V`;
 
   renderAhbSchematic($('p2-schematic-container'), params, res, focusSidebarSection);
 
-  // Sidebar quick notes
   const tdMinStr = res.zvs.s1.tdMin !== null ? `${Math.round(res.zvs.s1.tdMin * 1e9)} ns` : '無法達成';
   const tdMaxStr = res.zvs.s1.tdMax !== null ? `${Math.round(res.zvs.s1.tdMax * 1e9)} ns` : '—';
   const tdRecStr = res.zvs.s1.tdRecommended !== null ? `${Math.round(res.zvs.s1.tdRecommended * 1e9)} ns` : '—';
@@ -685,9 +719,11 @@ function recomputePage2() {
   `;
 
   $('cd-reflect-note').innerHTML = `
-    <strong>反射至一次側電容 Cd / N²：</strong>
+    <strong>反射至一次側 ${secCapName} / N²：</strong>
     <span class="mono">${params.rect.cd} pF / ${params.N.toFixed(2)}² = <strong>${res.capacitances.cdReflected_pF.toFixed(1)} pF</strong></span>
-    （佔總 ZVS 電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）
+    （佔總 ZVS 電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）<br/>
+    <strong>Lr–${secCapName} 振鈴頻率：</strong> <span class="mono">${res.srCheck.fRing_MHz.toFixed(2)} MHz</span> ｜
+    <strong>過衝：</strong> <span class="mono">+${res.srCheck.overshootV.toFixed(1)} V</span>
   `;
 
   // KPI Strip
@@ -707,8 +743,7 @@ function recomputePage2() {
   $('kpi-fs').textContent = `${res.timing.fs_kHz.toFixed(1)} kHz`;
   $('kpi-duty').textContent = `D = ${(res.timing.D * 100).toFixed(1)}% · fr = ${res.timing.fr_kHz.toFixed(1)} kHz`;
 
-  // Render Page 2 Tables & Visible Tab Charts
-  renderPage2KeyVoltagesCurrents(res);
+  renderPage2KeyVoltagesCurrents(res, params);
   renderZvsTabDetails(res, params);
   renderLossTabDetails(res);
   renderBomAndMagneticsTables(res, params);
@@ -731,12 +766,18 @@ function renderPage2VisibleCharts() {
   }
 }
 
-function renderPage2KeyVoltagesCurrents(res) {
+function renderPage2KeyVoltagesCurrents(res, params) {
   const v = res.voltages;
   const c = res.currents;
   const t = res.timing;
+  const sr = res.srCheck;
+  const secCapName = params.rect.type === 'sr' ? 'Cds_sr' : 'Cd';
 
-  $('wf-period-caption').textContent = `Ts = ${t.Ts_us.toFixed(2)} µs (fs = ${t.fs_kHz.toFixed(1)} kHz) ｜ ton1 = ${t.ton1_us.toFixed(2)} µs ｜ ton2 = ${t.ton2_us.toFixed(2)} µs`;
+  $('wf-period-caption').textContent = `Ts = ${t.Ts_us.toFixed(2)} µs (${t.fs_kHz.toFixed(1)} kHz) ｜ ton1=${t.ton1_us.toFixed(2)}µs · ton2=${t.ton2_us.toFixed(2)}µs ｜ f_ring(${secCapName})=${sr.fRing_MHz.toFixed(1)}MHz`;
+
+  const srBadge = sr.passed
+    ? `<span class="badge badge-ok">● 合規 (≤${sr.vAllowed.toFixed(0)}V)</span>`
+    : `<span class="badge badge-err">▲ 超出降額上限 ${sr.vAllowed.toFixed(0)}V</span>`;
 
   $('table-key-voltages').innerHTML = `
     <thead>
@@ -746,9 +787,9 @@ function renderPage2KeyVoltagesCurrents(res) {
       <tr><td>開關節點峰值 Vsw_max (Vds1 / Vds2)</td><td class="num"><strong>${v.vDsMax.toFixed(1)} V</strong></td><td>等於輸入母線 Vin</td></tr>
       <tr><td>S1 導通瞬間殘留電壓 Vds1_on</td><td class="num"><strong>${res.zvs.s1.vDs1On.toFixed(1)} V</strong></td><td>${statusBadgeHtml(res.zvs.s1.zvsStatus)}</td></tr>
       <tr><td>S2 導通瞬間殘留電壓 Vds2_on</td><td class="num"><strong>${res.zvs.s2.vDs2On.toFixed(1)} V</strong></td><td>${statusBadgeHtml(res.zvs.s2.zvsStatus)}</td></tr>
-      <tr><td>諧振電容平均電壓 VCr_avg</td><td class="num"><strong>${v.vCrAvg.toFixed(1)} V</strong></td><td>約 D · Vin (${(t.D * res.opPoint.vin).toFixed(1)} V)</td></tr>
-      <tr><td>諧振電容峰／谷值 VCr_max / min</td><td class="num"><strong>${v.vCrMax.toFixed(1)} / ${v.vCrMin.toFixed(1)} V</strong></td><td>漣波 ΔVCr = ${v.vCrRipplePP.toFixed(1)} Vpp</td></tr>
-      <tr><td>二次側整流反向峰值 VD_max</td><td class="num"><strong>${v.vDiodeMax.toFixed(1)} V</strong></td><td>S1 導通時之反射反壓</td></tr>
+      <tr><td>諧振電容平均電壓 VCr_avg</td><td class="num"><strong>${v.vCrAvg.toFixed(1)} V</strong></td><td>峰／谷 ${v.vCrMax.toFixed(1)} / ${v.vCrMin.toFixed(1)} V (Δ${v.vCrRipplePP.toFixed(1)}Vpp)</td></tr>
+      <tr><td>二次側平台反壓 Vds_sr (理想)</td><td class="num"><strong>${v.vDiodeMax.toFixed(1)} V</strong></td><td>S1 導通時之穩態反射反壓</td></tr>
+      <tr><td>二次側實際峰值 Vds_sr_peak (含振鈴)</td><td class="num"><strong>${v.vDiodePeakWithRing.toFixed(1)} V</strong></td><td>+${v.vDiodeOvershoot.toFixed(1)}V (${secCapName} @ ${sr.fRing_MHz.toFixed(1)}MHz) ${srBadge}</td></tr>
       <tr><td>輸出電壓 Vo 與預估漣波 ΔVo</td><td class="num"><strong>${res.opPoint.vo.toFixed(2)} V</strong></td><td>預估漣波 ≈ ${v.vOutRipplePP_mV.toFixed(1)} mVpp</td></tr>
     </tbody>
   `;
@@ -758,7 +799,7 @@ function renderPage2KeyVoltagesCurrents(res) {
       <tr><th>支路電流項目</th><th class="num">數值</th><th>說明 / 檢核</th></tr>
     </thead>
     <tbody>
-      <tr><td>一次側諧振電流有效值 Ipri_rms (iLr)</td><td class="num"><strong>${c.iPriRms.toFixed(2)} A</strong></td><td>峰值 +${c.iPriPk.toFixed(2)} / ${c.iPriMin.toFixed(2)} A</td></tr>
+      <tr><td>一次側諧振電流有效值 Ipri_rms (iLr)</td><td class="num"><strong>${c.iPriRms.toFixed(2)} A</strong></td><td>峰值 +${c.iPriPk.toFixed(2)} / ${c.iPriMin.toFixed(2)} A (含振鈴)</td></tr>
       <tr><td>激磁電流峰值／負向谷值 Im_max / min</td><td class="num"><strong>+${c.iLmMax.toFixed(2)} / ${c.iLmMin.toFixed(2)} A</strong></td><td>平均 ${c.iLmAvg.toFixed(2)} A (ΔIm=${(c.iLmMax - c.iLmMin).toFixed(2)}A)</td></tr>
       <tr><td>高側開關 S1 電流 Is1_rms / 關斷 Ioff1</td><td class="num"><strong>${c.iS1Rms.toFixed(2)} / ${c.iS1Off.toFixed(2)} A</strong></td><td>S1 導通區間 [0, ton1]</td></tr>
       <tr><td>低側開關 S2 電流 Is2_rms / 關斷 Ioff2</td><td class="num"><strong>${c.iS2Rms.toFixed(2)} / ${c.iS2Off.toFixed(2)} A</strong></td><td>負向 Ioff2 驅動 S1 ZVS</td></tr>
@@ -771,11 +812,12 @@ function renderPage2KeyVoltagesCurrents(res) {
 
 function renderZvsTabDetails(res, params) {
   const cap = res.capacitances;
+  const secCapName = params.rect.type === 'sr' ? 'Cds_sr' : 'Cd';
   const tot = Math.max(1e-6, cap.cTotal_pF);
   const segs = [
     { name: 'Cds1', val: cap.cds1_pF, color: '#1D4ED8' },
     { name: 'Cds2', val: cap.cds2_pF, color: '#3B82F6' },
-    { name: 'Cd/N²', val: cap.cdReflected_pF, color: '#0D9488' },
+    { name: `${secCapName}/N²`, val: cap.cdReflected_pF, color: '#0D9488' },
     { name: 'Cstray', val: cap.cStray_pF, color: '#94A3B8' }
   ];
 
@@ -791,15 +833,15 @@ function renderZvsTabDetails(res, params) {
   const s2 = res.zvs.s2;
   $('table-zvs-budget').innerHTML = `
     <thead>
-      <tr><th>ZVS 關鍵指標</th><th class="num">計算值</th><th class="num">備註 / 門檻</th></tr>
+      <tr><th>ZVS 與 ${secCapName} 關鍵指標</th><th class="num">計算值</th><th class="num">備註 / 門檻</th></tr>
     </thead>
     <tbody>
-      <tr><td>總等效節點電容 Ceq (tr)</td><td class="num">${cap.cTotal_pF.toFixed(1)} pF</td><td class="num">含 Cd/N²=${cap.cdReflected_pF.toFixed(1)} pF</td></tr>
+      <tr><td>總等效節點電容 Ceq (tr)</td><td class="num">${cap.cTotal_pF.toFixed(1)} pF</td><td class="num">含 ${secCapName}/N²=${cap.cdReflected_pF.toFixed(1)} pF</td></tr>
       <tr><td>S1 ZVS 所需最小負向電流</td><td class="num">${res.zvs.iZvs1MinReq.toFixed(2)} A</td><td class="num">實際 |iLr|=${res.zvs.iZvs1Actual.toFixed(2)} A</td></tr>
       <tr><td>S1 電感可用儲能 vs 需求</td><td class="num">${res.zvs.s1EnergyAvail_uJ.toFixed(1)} µJ</td><td class="num">需求 ${res.zvs.s1EnergyReq_uJ.toFixed(1)} µJ (${res.zvs.s1EnergyMarginRatio.toFixed(2)}×)</td></tr>
       <tr><td>S1 安全死區窗 [td21_min, max]</td><td class="num">${s1.tdMin !== null ? Math.round(s1.tdMin * 1e9) : '--'} ~ ${s1.tdMax !== null ? Math.round(s1.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${params.td21_ns} ns</td></tr>
       <tr><td>S2 安全死區窗 [td12_min, max]</td><td class="num">${s2.tdMin !== null ? Math.round(s2.tdMin * 1e9) : '--'} ~ ${s2.tdMax !== null ? Math.round(s2.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${params.td12_ns} ns</td></tr>
-      <tr><td>Dead-Time 體二極體/3Q 總損耗</td><td class="num">${res.losses.pDtTotal.toFixed(3)} W</td><td class="num">Vsd = ${params.sw1.vsd.toFixed(1)} V</td></tr>
+      <tr><td>Lr–${secCapName} 振鈴頻率 / 阻尼損耗</td><td class="num">${res.srCheck.fRing_MHz.toFixed(2)} MHz</td><td class="num">過衝 +${res.srCheck.overshootV.toFixed(1)}V · ${res.losses.pCdsSrRing.toFixed(3)} W</td></tr>
     </tbody>
   `;
 
@@ -820,13 +862,21 @@ function renderZvsTabDetails(res, params) {
     advices.push({
       level: 'warn',
       tag: 'td21 過短',
-      text: `電感儲能足以達成 ZVS，但目前 td21 (${params.td21_ns} ns) 短於最小轉態時間 ${Math.round(s1.tdMin * 1e9)} ns，殘留電壓 ${s1.vDs1On.toFixed(0)}V。建議調增至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
+      text: `電感儲能足以達成 ZVS，但目前 td21 (${params.td21_ns} ns) 短於最小轉態時間 ${Math.round(s1.tdMin * 1e9)} ns（受 Cds1+Cds2+${secCapName}/N²=${cap.cTotal_pF.toFixed(1)}pF 影響），殘留電壓 ${s1.vDs1On.toFixed(0)}V 且激發較大二次側振鈴過衝 (+${res.srCheck.overshootV.toFixed(1)}V)。建議調增至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
     });
   } else {
     advices.push({
       level: 'err',
       tag: '能量不足',
-      text: `負向激磁電流不足（實際 ${res.zvs.iZvs1Actual.toFixed(2)}A < 需求 ${res.zvs.iZvs1MinReq.toFixed(2)}A），Vsw 最高僅升至 ${s1.vSwPeakEver.toFixed(0)}V（目標 ${res.opPoint.vin}V）。建議調低實際 Lm 或降頻。`
+      text: `負向激磁電流不足（實際 ${res.zvs.iZvs1Actual.toFixed(2)}A < 需求 ${res.zvs.iZvs1MinReq.toFixed(2)}A），Vsw 最高僅升至 ${s1.vSwPeakEver.toFixed(0)}V。建議調低 Lm 或改用較低 Cds / ${secCapName} 元件。`
+    });
+  }
+
+  if (!res.srCheck.passed) {
+    advices.push({
+      level: 'err',
+      tag: 'SR 耐壓',
+      text: `二次側實際峰值電壓 ${res.srCheck.vPeak.toFixed(1)}V（含 Lr–${secCapName} 振鈴 +${res.srCheck.overshootV.toFixed(1)}V）已超過降額上限 ${res.srCheck.vAllowed.toFixed(0)}V (${res.srCheck.deratingPct}% × ${res.srCheck.vRated}V)！請提高匝比 N、加裝 RC Snubber 或改選更高耐壓 SR MOSFET。`
     });
   }
 
@@ -834,7 +884,15 @@ function renderZvsTabDetails(res, params) {
     advices.push({
       level: 'warn',
       tag: '非 ZCS',
-      text: `實選 Cr (${params.Cr_nF} nF) / Lr (${params.Lr_uH} µH) 使二次側於 S2 關斷時仍未歸零，僅能靠漏感 Lr 換向。建議改用較小 Cr 電容以提高諧振頻率 fr。`
+      text: `實選 Cr (${params.Cr_nF} nF) / Lr (${params.Lr_uH} µH) 使二次側於 S2 關斷時仍未歸零，僅能靠漏感 Lr 換向。建議減小 Cr 以提高諧振頻率 fr。`
+    });
+  }
+
+  if (cap.cdSharePct > 18) {
+    advices.push({
+      level: 'warn',
+      tag: `${secCapName} 影響`,
+      text: `二次側反射電容 ${secCapName}/N² = ${cap.cdReflected_pF.toFixed(1)} pF 佔總 ZVS 節點電容 ${cap.cdSharePct.toFixed(1)}%，顯著拉長 td21_min 並於 CH2/CH4 產生 ${res.srCheck.fRing_MHz.toFixed(1)} MHz 寄生振鈴（過衝 +${res.srCheck.overshootV.toFixed(1)}V）。`
     });
   }
 
@@ -843,14 +901,6 @@ function renderZvsTabDetails(res, params) {
       level: 'warn',
       tag: 'GaN 3Q',
       text: `GaN 第三象限壓降較高（Vsd ≈ ${params.sw1.vsd}V），目前 Dead-Time 損耗達 ${res.losses.pDtTotal.toFixed(2)}W，建議將 td21/td12 貼近 td_min + 15ns。`
-    });
-  }
-
-  if (cap.cdSharePct > 20) {
-    advices.push({
-      level: 'warn',
-      tag: 'Cd 影響',
-      text: `反射電容 Cd/N² = ${cap.cdReflected_pF.toFixed(1)} pF 佔總 ZVS 節點電容 ${cap.cdSharePct.toFixed(1)}%，對死區轉態影響顯著。`
     });
   }
 
@@ -898,7 +948,7 @@ function renderLossTabDetails(res) {
           <th class="num">Po (W)</th>
           <th class="num">fs (kHz)</th>
           <th class="num">D (%)</th>
-          <th class="num">VCr (V)</th>
+          <th class="num">Vsr_pk</th>
           <th class="num">Ipri_rms</th>
           <th>S1 ZVS</th>
           <th>二次 ZCS</th>
@@ -914,7 +964,7 @@ function renderLossTabDetails(res) {
           <td class="num">${p.pOut.toFixed(1)}</td>
           <td class="num">${p.fs_kHz.toFixed(1)}</td>
           <td class="num">${(p.D * 100).toFixed(1)}%</td>
-          <td class="num">${p.vCrAvg.toFixed(0)}</td>
+          <td class="num">${p.vDiodePeak.toFixed(1)} V</td>
           <td class="num">${p.iPriRms.toFixed(2)} A</td>
           <td>${statusBadgeHtml(p.s1Zvs)}</td>
           <td>${p.secZcs ? '<span class="badge badge-ok">ZCS</span>' : '<span class="badge badge-warn">NON-ZCS</span>'}</td>
@@ -940,6 +990,7 @@ function renderBomAndMagneticsTables(res, params) {
   const optS = state.optResult?.optimal?.synth;
   const c = res.currents;
   const v = res.voltages;
+  const secCapName = params.rect.type === 'sr' ? 'Cds_sr' : 'Cd';
 
   const fmtDelta = (actualVal, optVal, unit = '') => {
     if (optVal === undefined || optVal === null) return '—';
@@ -950,12 +1001,12 @@ function renderBomAndMagneticsTables(res, params) {
   };
 
   const rows = [
-    ['高側開關 S1', params.sw1.name, '—', `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS1Rms.toFixed(2)}A`, `${(res.losses.pS1On + res.losses.pS1Off + res.losses.pS1Cond + res.losses.pDt1).toFixed(2)} W`],
-    ['低側開關 S2', params.sw2.name, '—', `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS2Rms.toFixed(2)}A`, `${(res.losses.pS2On + res.losses.pS2Off + res.losses.pS2Cond + res.losses.pDt2).toFixed(2)} W`],
+    ['高側開關 S1', params.sw1.name, `Cds1=${params.sw1.coTr} pF`, `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS1Rms.toFixed(2)}A`, `${(res.losses.pS1On + res.losses.pS1Off + res.losses.pS1Cond + res.losses.pDt1).toFixed(2)} W`],
+    ['低側開關 S2', params.sw2.name, `Cds2=${params.sw2.coTr} pF`, `Vds≥${(state.spec.vinMax * 1.25).toFixed(0)}V · Irms=${c.iS2Rms.toFixed(2)}A`, `${(res.losses.pS2On + res.losses.pS2Off + res.losses.pS2Cond + res.losses.pDt2).toFixed(2)} W`],
     ['激磁電感 Lm', `${params.Lm_uH.toFixed(0)} µH (N=${params.N.toFixed(2)}:1)`, fmtDelta(params.Lm_uH, optS?.Lm_uH, 'µH'), `Ipk=${c.iLmMax.toFixed(2)}A, ΔI=${(c.iLmMax - c.iLmMin).toFixed(2)}A`, `${res.losses.pXfrmTotal.toFixed(2)} W`],
     ['諧振／漏感 Lr', `${params.Lr_uH.toFixed(1)} µH`, fmtDelta(params.Lr_uH, optS?.Lr_uH, 'µH'), `fr=${res.timing.fr_kHz.toFixed(1)}kHz, Irms=${c.iPriRms.toFixed(2)}A`, '計入變壓器'],
     ['諧振電容 Cr', `${params.Cr_nF.toFixed(1)} nF`, fmtDelta(params.Cr_nF, optS?.Cr_nF, 'nF'), `Vpk=${v.vCrMax.toFixed(0)}V (Δ${v.vCrRipplePP.toFixed(1)}Vpp), Irms=${c.iPriRms.toFixed(2)}A`, `${res.losses.pCrEsr.toFixed(3)} W`],
-    ['二次側整流 D / SR', params.rect.name, '—', `VD_max=${v.vDiodeMax.toFixed(0)}V, Irms=${c.iSecRms.toFixed(2)}A, Cd=${params.rect.cd}pF`, `${res.losses.pRectTotal.toFixed(2)} W`],
+    [`二次側 ${params.rect.type === 'sr' ? 'SR MOSFET' : 'Diode D'}`, params.rect.name, `${secCapName}=${params.rect.cd}pF · 耐壓 ${res.srCheck.vRated}V`, `Vpk=${v.vDiodePeakWithRing.toFixed(1)}V (≤${res.srCheck.vAllowed.toFixed(0)}V), Irms=${c.iSecRms.toFixed(2)}A`, `${res.losses.pRectTotal.toFixed(2)} W`],
     ['輸出電容 Co', `${params.Co_uF.toFixed(0)} µF`, fmtDelta(params.Co_uF, optS?.Co_uF, 'µF'), `Ico_rms=${c.iCoRms.toFixed(2)}A, ΔVo≈${v.vOutRipplePP_mV.toFixed(0)}mVpp`, `${res.losses.pCoEsr.toFixed(3)} W`],
     ['死區時間 td21 / td12', `${params.td21_ns} / ${params.td12_ns} ns`, fmtDelta(params.td21_ns, optS?.td21_ns, 'ns'), `S1=${res.zvs.s1.zvsStatus.toUpperCase()} / S2=${res.zvs.s2.zvsStatus.toUpperCase()}`, `${res.losses.pDtTotal.toFixed(2)} W`]
   ];
@@ -1006,7 +1057,7 @@ function focusSidebarSection(secId) {
 function exportJson() {
   const payload = {
     tool: 'AHB Flyback Designer (2-Page)',
-    version: '2.0',
+    version: '2.1',
     exportedAt: new Date().toISOString(),
     optObjective: state.optObjective,
     spec: state.spec,
@@ -1048,6 +1099,7 @@ function exportCsvBom() {
   const res = state.lastResult;
   if (!res) return;
   const a = state.actual;
+  const secCapName = a.rectType === 'sr' ? 'Cds_sr' : 'Cd';
   const lines = [
     ['Category', 'Parameter', 'Value', 'Unit'],
     ['Operating Point', 'Vin', res.opPoint.vin.toFixed(1), 'V'],
@@ -1060,17 +1112,21 @@ function exportCsvBom() {
     ['Actual Parts', 'Lr', a.Lr_uH.toFixed(2), 'uH'],
     ['Actual Parts', 'Cr', a.Cr_nF.toFixed(1), 'nF'],
     ['Actual Parts', 'Co', a.Co_uF.toFixed(0), 'uF'],
+    ['Actual Parts', 'Cds1 / Cds2', `${a.sw1.coTr} / ${a.sw2.coTr}`, 'pF'],
+    ['Actual Parts', secCapName, a.rect.cd, 'pF'],
+    ['Actual Parts', 'SR Voltage Rating (Derated)', `${res.srCheck.vRated} (${res.srCheck.vAllowed.toFixed(0)})`, 'V'],
     ['Actual Parts', 'td21 / td12', `${a.td21_ns} / ${a.td12_ns}`, 'ns'],
     ['Key Voltages', 'Vsw_max (Vds)', res.voltages.vDsMax.toFixed(1), 'V'],
     ['Key Voltages', 'Vds1_on / Vds2_on', `${res.zvs.s1.vDs1On.toFixed(1)} / ${res.zvs.s2.vDs2On.toFixed(1)}`, 'V'],
     ['Key Voltages', 'VCr_avg / max / min', `${res.voltages.vCrAvg.toFixed(1)} / ${res.voltages.vCrMax.toFixed(1)} / ${res.voltages.vCrMin.toFixed(1)}`, 'V'],
-    ['Key Voltages', 'VD_max', res.voltages.vDiodeMax.toFixed(1), 'V'],
+    ['Key Voltages', 'Vds_sr Ideal / Peak (w/ Ring)', `${res.voltages.vDiodeMax.toFixed(1)} / ${res.voltages.vDiodePeakWithRing.toFixed(1)}`, 'V'],
     ['Key Voltages', 'Vo Ripple PP', res.voltages.vOutRipplePP_mV.toFixed(1), 'mVpp'],
     ['Key Currents', 'Ipri_rms (iLr)', res.currents.iPriRms.toFixed(2), 'A'],
     ['Key Currents', 'Im_max / Im_min', `${res.currents.iLmMax.toFixed(2)} / ${res.currents.iLmMin.toFixed(2)}`, 'A'],
     ['Key Currents', 'Is1_rms / Is2_rms', `${res.currents.iS1Rms.toFixed(2)} / ${res.currents.iS2Rms.toFixed(2)}`, 'A'],
     ['Key Currents', 'Isec_rms / Isec_pk', `${res.currents.iSecRms.toFixed(2)} / ${res.currents.iSecPk.toFixed(2)}`, 'A'],
     ['Key Currents', 'Ico_rms', res.currents.iCoRms.toFixed(2), 'A'],
+    ['Loss & Eff', 'Cds_sr Ringing Loss', res.losses.pCdsSrRing.toFixed(4), 'W'],
     ['Loss & Eff', 'Total Loss', res.losses.pLossTotal.toFixed(3), 'W'],
     ['Loss & Eff', 'Efficiency', res.losses.efficiency.toFixed(2), '%']
   ];
@@ -1085,7 +1141,6 @@ function exportCsvBom() {
 
 // ---------- Wire Up Event Listeners ----------
 function bindEvents() {
-  // Topbar controls
   $('preset-select').addEventListener('change', (e) => loadPreset(e.target.value));
   $('btn-export-json').addEventListener('click', exportJson);
   $('btn-import-json').addEventListener('click', () => $('file-import-json').click());
@@ -1156,6 +1211,7 @@ function bindEvents() {
     state.spec.swPresetId = sw.id;
     state.spec.sw1 = { ...sw };
     state.spec.sw2 = { ...sw };
+    syncPage1UiFromState();
     runPage1Optimization(false);
   });
 
@@ -1165,6 +1221,7 @@ function bindEvents() {
       const first = RECTIFIER_LIBRARY[state.spec.rectType][0];
       state.spec.rectPresetId = first.id;
       state.spec.rect = { ...first };
+      state.spec.rectVMaxRated = first.vMax || 100;
       syncPage1UiFromState();
       runPage1Optimization(false);
     });
@@ -1174,6 +1231,8 @@ function bindEvents() {
     const r = findRectPreset(state.spec.rectType, e.target.value);
     state.spec.rectPresetId = r.id;
     state.spec.rect = { ...r };
+    state.spec.rectVMaxRated = r.vMax || 100;
+    syncPage1UiFromState();
     runPage1Optimization(false);
   });
 
@@ -1207,10 +1266,22 @@ function bindEvents() {
   bindP1Num('p1-fs-nom', v => { state.spec.fsNom = v; }, 30, 450);
   bindP1Num('p1-fs-min', v => { state.spec.fsMin = v; }, 20, 350);
   bindP1Num('p1-fs-max', v => { state.spec.fsMax = v; }, 40, 550);
-  bindP1Num('p1-dmax', v => { state.spec.dMaxTarget = v; }, 0.28, 0.58);
-  bindP1Num('p1-lrlm', v => { state.spec.lrLmRatio = v; }, 0.02, 0.20);
   bindP1Num('p1-ripple', v => { state.spec.voRipplePct = v; }, 0.2, 5.0);
   bindP1Num('p1-zvs-margin', v => { state.spec.zvsMarginI = v; }, 0.1, 2.5);
+  // Direct Cds1, Cds2, Cds_sr, SR Vds_rated & derating inputs on Page 1!
+  bindP1Num('p1-cds1', v => {
+    const ratio = state.spec.sw1.coEr / Math.max(1, state.spec.sw1.coTr);
+    state.spec.sw1.coTr = v;
+    state.spec.sw1.coEr = Math.round(v * ratio);
+  }, 5, 2000);
+  bindP1Num('p1-cds2', v => {
+    const ratio = state.spec.sw2.coEr / Math.max(1, state.spec.sw2.coTr);
+    state.spec.sw2.coTr = v;
+    state.spec.sw2.coEr = Math.round(v * ratio);
+  }, 5, 2000);
+  bindP1Num('p1-sr-vrated', v => { state.spec.rectVMaxRated = v; }, 30, 600);
+  bindP1Num('p1-sr-derate', v => { state.spec.rectDeratingPct = v; }, 50, 95);
+  bindP1Num('p1-cds-sr', v => { state.spec.rect.cd = v; }, 10, 8000);
 
   // ---------- PAGE 2 INPUTS (ACTUAL SELECTED PARTS) ----------
   const bindP2Num = (id, setter, min, max) => {
@@ -1223,7 +1294,6 @@ function bindEvents() {
     });
   };
 
-  // Np / Ns automatically update N = Np / Ns
   bindP2Num('in-np', v => {
     state.actual.Np = Math.round(v);
     state.actual.N = Math.round((state.actual.Np / Math.max(1, state.actual.Ns)) * 100) / 100;
@@ -1250,7 +1320,6 @@ function bindEvents() {
     recomputePage2();
   });
 
-  // Dead Time Sliders + Paired Numeric Inputs
   $('range-td21').addEventListener('input', (e) => {
     state.actual.td21_ns = parseInt(e.target.value, 10);
     $('num-td21').value = state.actual.td21_ns;
@@ -1313,7 +1382,8 @@ function bindEvents() {
   });
 
   bindP2Num('in-sw-rdson', v => { state.actual.sw1.rdsOn25 = v / 1000; state.actual.sw2.rdsOn25 = v / 1000; }, 5, 3000);
-  bindP2Num('in-sw-cotr', v => { state.actual.sw1.coTr = v; state.actual.sw2.coTr = v; }, 5, 2000);
+  bindP2Num('in-sw1-cotr', v => { state.actual.sw1.coTr = v; }, 5, 2000);
+  bindP2Num('in-sw2-cotr', v => { state.actual.sw2.coTr = v; }, 5, 2000);
   bindP2Num('in-sw-coer', v => { state.actual.sw1.coEr = v; state.actual.sw2.coEr = v; }, 5, 2000);
   bindP2Num('in-sw-qg', v => { state.actual.sw1.qg = v; state.actual.sw2.qg = v; }, 0.5, 300);
   bindP2Num('in-sw-tf', v => { state.actual.sw1.tf = v; state.actual.sw2.tf = v; }, 1, 200);
@@ -1328,6 +1398,7 @@ function bindEvents() {
       const first = RECTIFIER_LIBRARY[state.actual.rectType][0];
       state.actual.rectPresetId = first.id;
       state.actual.rect = { ...first };
+      state.actual.rectVMaxRated = first.vMax || 100;
       syncPage2UiFromState();
       recomputePage2();
     });
@@ -1337,6 +1408,7 @@ function bindEvents() {
     const r = findRectPreset(state.actual.rectType, e.target.value);
     state.actual.rectPresetId = r.id;
     state.actual.rect = { ...r };
+    state.actual.rectVMaxRated = r.vMax || 100;
     syncPage2UiFromState();
     recomputePage2();
   });
@@ -1344,8 +1416,9 @@ function bindEvents() {
   bindP2Num('in-rect-cd', v => { state.actual.rect.cd = v; }, 10, 8000);
   bindP2Num('in-rect-vf', v => { state.actual.rect.vf = v; }, 0.2, 3.0);
   bindP2Num('in-rect-rdson', v => { state.actual.rect.rdsOn25 = v / 1000; }, 0.5, 150);
+  bindP2Num('in-rect-vrated', v => { state.actual.rectVMaxRated = v; }, 30, 600);
+  bindP2Num('in-rect-derate', v => { state.actual.rectDeratingPct = v; }, 50, 95);
 
-  // Page 2 Control & Frequency Overrides
   document.querySelectorAll('[data-p2-control-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.actual.controlMode = btn.dataset.p2ControlMode;
@@ -1357,7 +1430,6 @@ function bindEvents() {
   bindP2Num('p2-fs-min', v => { state.actual.fsMin = v; }, 20, 400);
   bindP2Num('p2-fs-max', v => { state.actual.fsMax = v; }, 35, 600);
 
-  // Page 2 Operating Point Bar
   $('range-op-vin').addEventListener('input', (e) => {
     state.opVin = parseFloat(e.target.value);
     $('val-op-vin').textContent = `${Math.round(state.opVin)} V`;
@@ -1373,7 +1445,6 @@ function bindEvents() {
     recomputePage2();
   });
 
-  // Page 2 Inner Tabs
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       state.activeTab = btn.dataset.tab;
@@ -1383,7 +1454,6 @@ function bindEvents() {
     });
   });
 
-  // Interactive Oscilloscope Hover Cursor
   const wfCanvas = $('canvas-waveforms');
   wfCanvas.addEventListener('mousemove', (e) => {
     const rect = wfCanvas.getBoundingClientRect();

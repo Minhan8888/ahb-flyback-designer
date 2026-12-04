@@ -198,7 +198,7 @@ export const FERRITE_STEINMETZ = {
 export const DESIGN_PRESETS = {
   pd65_gan: {
     name: '65W USB-PD 3.0 GaN 適配器 (PFC Bus)',
-    description: '高效率 65W USB-PD 多組輸出，採用 650V GaN HEMT 與變頻半週期 ZVS 控制',
+    description: '高效率 65W USB-PD 多組輸出，採用 650V GaN HEMT、100V SR MOSFET 與變頻半週期 ZVS 控制',
     outputMode: 'multi',
     controlMode: 'variable_freq',
     vinMin: 370,
@@ -207,33 +207,32 @@ export const DESIGN_PRESETS = {
     vo: 20,
     io: 3.25,
     pdos: [
-      { label: '5V / 3A',   vo: 5,  io: 3.00 },
-      { label: '9V / 3A',   vo: 9,  io: 3.00 },
-      { label: '15V / 3A',  vo: 15, io: 3.00 },
+      { label: '5V / 3A',     vo: 5,  io: 3.00 },
+      { label: '9V / 3A',     vo: 9,  io: 3.00 },
+      { label: '15V / 3A',    vo: 15, io: 3.00 },
       { label: '20V / 3.25A', vo: 20, io: 3.25 }
     ],
     activePdoIndex: 3,
     fsNom: 130,      // kHz
     fsMin: 65,       // kHz
     fsMax: 240,      // kHz
-    dMaxTarget: 0.42,
-    lrLmRatio: 0.06, // Lr / Lm
-    kRes: 0.92,      // ton2 / (pi*sqrt(Lr*Cr))
-    zvsMarginI: 0.35,// A negative current margin
+    zvsMarginI: 0.35,
     voRipplePct: 1.0,
     switchPresetId: 'gan_650v_150m',
     rectifierType: 'sr',
     rectifierPresetId: 'sr_100v_4m',
+    rectVMaxRated: 100,   // V (SR MOSFET / Diode voltage rating constraint)
+    rectDeratingPct: 80,  // % (max allowed Vds_sr_peak <= 80% * Vds_sr_rated)
     coreId: 'eq25',
     tjSwitch: 85,
     tjRect: 85,
-    td21: 110,       // ns (S2 -> S1)
-    td12: 70,        // ns (S1 -> S2)
-    cStray: 15,      // pF primary winding + PCB stray capacitance
-    rAcPri: 0.28,    // Ohm
-    rAcSec: 0.012,   // Ohm
-    esrCr: 0.025,    // Ohm
-    esrCo: 0.018     // Ohm
+    td21: 130,
+    td12: 60,
+    cStray: 15,
+    rAcPri: 0.28,
+    rAcSec: 0.012,
+    esrCr: 0.025,
+    esrCo: 0.018
   },
   pd140_gan: {
     name: '140W USB-PD 3.1 EPR GaN 適配器 (28V/5A)',
@@ -246,29 +245,28 @@ export const DESIGN_PRESETS = {
     vo: 28,
     io: 5.0,
     pdos: [
-      { label: '5V / 3A',   vo: 5,  io: 3.0 },
-      { label: '9V / 3A',   vo: 9,  io: 3.0 },
-      { label: '15V / 3A',  vo: 15, io: 3.0 },
-      { label: '20V / 5A',  vo: 20, io: 5.0 },
-      { label: '28V / 5A',  vo: 28, io: 5.0 }
+      { label: '5V / 3A',  vo: 5,  io: 3.0 },
+      { label: '9V / 3A',  vo: 9,  io: 3.0 },
+      { label: '15V / 3A', vo: 15, io: 3.0 },
+      { label: '20V / 5A', vo: 20, io: 5.0 },
+      { label: '28V / 5A', vo: 28, io: 5.0 }
     ],
     activePdoIndex: 4,
     fsNom: 120,
     fsMin: 60,
     fsMax: 240,
-    dMaxTarget: 0.44,
-    lrLmRatio: 0.065,
-    kRes: 0.92,
     zvsMarginI: 0.45,
     voRipplePct: 1.0,
     switchPresetId: 'gan_650v_95m',
     rectifierType: 'sr',
     rectifierPresetId: 'sr_150v_7m',
+    rectVMaxRated: 150,
+    rectDeratingPct: 80,
     coreId: 'pq2620',
     tjSwitch: 90,
     tjRect: 90,
-    td21: 120,
-    td12: 75,
+    td21: 140,
+    td12: 65,
     cStray: 18,
     rAcPri: 0.16,
     rAcSec: 0.008,
@@ -286,29 +284,28 @@ export const DESIGN_PRESETS = {
     vo: 48,
     io: 5.0,
     pdos: [
-      { label: '15V / 3A',  vo: 15, io: 3.0 },
-      { label: '20V / 5A',  vo: 20, io: 5.0 },
-      { label: '28V / 5A',  vo: 28, io: 5.0 },
-      { label: '36V / 5A',  vo: 36, io: 5.0 },
-      { label: '48V / 5A',  vo: 48, io: 5.0 }
+      { label: '15V / 3A', vo: 15, io: 3.0 },
+      { label: '20V / 5A', vo: 20, io: 5.0 },
+      { label: '28V / 5A', vo: 28, io: 5.0 },
+      { label: '36V / 5A', vo: 36, io: 5.0 },
+      { label: '48V / 5A', vo: 48, io: 5.0 }
     ],
     activePdoIndex: 4,
     fsNom: 110,
     fsMin: 55,
     fsMax: 220,
-    dMaxTarget: 0.45,
-    lrLmRatio: 0.07,
-    kRes: 0.92,
     zvsMarginI: 0.55,
     voRipplePct: 1.0,
     switchPresetId: 'gan_650v_50m',
     rectifierType: 'sr',
     rectifierPresetId: 'sr_200v_12m',
+    rectVMaxRated: 200,
+    rectDeratingPct: 80,
     coreId: 'pq3220',
     tjSwitch: 95,
     tjRect: 95,
-    td21: 135,
-    td12: 80,
+    td21: 160,
+    td12: 75,
     cStray: 22,
     rAcPri: 0.11,
     rAcSec: 0.010,
@@ -317,7 +314,7 @@ export const DESIGN_PRESETS = {
   },
   fixed100_si: {
     name: '100W 單輸出 20V Si MOSFET + 二極體 (定頻)',
-    description: '傳統 650V Si SuperJunction MOSFET + 肖特基二極體，固定頻率 PWM 控制',
+    description: '傳統 650V Si SuperJunction MOSFET + 100V 肖特基二極體，固定頻率 PWM 控制',
     outputMode: 'single',
     controlMode: 'fixed_freq',
     vinMin: 370,
@@ -332,19 +329,18 @@ export const DESIGN_PRESETS = {
     fsNom: 100,
     fsMin: 100,
     fsMax: 100,
-    dMaxTarget: 0.43,
-    lrLmRatio: 0.06,
-    kRes: 0.94,
     zvsMarginI: 0.55,
     voRipplePct: 1.0,
     switchPresetId: 'si_650v_190m',
     rectifierType: 'diode',
     rectifierPresetId: 'diode_100v_sbr',
+    rectVMaxRated: 100,
+    rectDeratingPct: 80,
     coreId: 'pq2620',
     tjSwitch: 95,
     tjRect: 100,
-    td21: 180,
-    td12: 110,
+    td21: 190,
+    td12: 90,
     cStray: 20,
     rAcPri: 0.20,
     rAcSec: 0.010,

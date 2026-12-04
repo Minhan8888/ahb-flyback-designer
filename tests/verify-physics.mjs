@@ -99,8 +99,26 @@ for (const [key, preset] of Object.entries(DESIGN_PRESETS)) {
   assert(opt.evaluated >= 27, `[${key}] Optimizer evaluated ${opt.evaluated} candidates`);
   assert(opt.optimal.rNom.losses.efficiency >= 88 && opt.optimal.rMax.zvs.s1.zvsStatus === 'full',
     `[${key}] Optimizer achieved ${opt.optimal.rNom.losses.efficiency.toFixed(2)}% with Full ZVS @ Vin_max`);
+  assert(opt.srConstraint.met,
+    `[${key}] SR voltage rating satisfied: Vpk=${opt.srConstraint.vPeakMax.toFixed(1)}V <= ${opt.srConstraint.vAllowed.toFixed(0)}V`);
   assert(opt.commercial.synth.Co_uF >= opt.optimal.synth.Co_uF,
     `[${key}] Commercial Co (${opt.commercial.synth.Co_uF}uF) >= optimal (${opt.optimal.synth.Co_uF}uF)`);
+}
+
+// Explicit Cds_sr waveform & ZVS sensitivity test
+console.log('\n========== Testing Cds_sr Impact on Waveforms, Ringing & Dead Time ==========');
+{
+  const p = DESIGN_PRESETS.pd65_gan;
+  const sw = getSwitch(p.switchPresetId);
+  const rect = getRect(p.rectifierType, p.rectifierPresetId);
+  const baseOpt = optimizeDesignFromSpec({ ...p, sw1: sw, sw2: sw, rect: { ...rect } }, 'efficiency');
+  const rSmall = solveOperatingPoint({ ...p, ...baseOpt.optimal.synth, sw1: sw, sw2: sw, rect: { ...rect, cd: 300 } }, { vin: 390, vo: 20, io: 3.25, includeWaveforms: true });
+  const rLarge = solveOperatingPoint({ ...p, ...baseOpt.optimal.synth, sw1: sw, sw2: sw, rect: { ...rect, cd: 2500 } }, { vin: 390, vo: 20, io: 3.25, includeWaveforms: true });
+  assert(rLarge.zvs.s1.tdMin > rSmall.zvs.s1.tdMin, `Larger Cds_sr increases td21_min (${Math.round(rSmall.zvs.s1.tdMin * 1e9)}ns -> ${Math.round(rLarge.zvs.s1.tdMin * 1e9)}ns)`);
+  assert(rLarge.srCheck.fRing_MHz < rSmall.srCheck.fRing_MHz, `Larger Cds_sr lowers Lr-Cds_sr ringing freq (${rSmall.srCheck.fRing_MHz.toFixed(1)}MHz -> ${rLarge.srCheck.fRing_MHz.toFixed(1)}MHz)`);
+  assert(rLarge.srCheck.overshootV > rSmall.srCheck.overshootV, `Larger Cds_sr increases Vds_sr ringing overshoot (+${rSmall.srCheck.overshootV.toFixed(1)}V -> +${rLarge.srCheck.overshootV.toFixed(1)}V)`);
+  assert(rLarge.losses.pCdsSrRing > rSmall.losses.pCdsSrRing, `Larger Cds_sr increases ringing loss (${rSmall.losses.pCdsSrRing.toFixed(4)}W -> ${rLarge.losses.pCdsSrRing.toFixed(4)}W)`);
+  assert(rLarge.waveforms.vDsSr.length === rLarge.waveforms.t.length && !rLarge.waveforms.vDsSr.some(Number.isNaN), `vDsSr waveform populated without NaN`);
 }
 
 if (!allPassed) {

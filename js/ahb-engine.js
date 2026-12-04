@@ -1,24 +1,27 @@
 /**
  * AHB Flyback (Asymmetrical Half-Bridge Flyback) Engineering Physics & Design Engine
  *
- * Topology (matching AHB schematic):
+ * Topology:
  *  - Input bus: Vin
- *  - High-side switch S1 (Cds1, body diode / 3rd-quadrant)
- *  - Low-side switch S2 (Cds2, body diode / 3rd-quadrant)
+ *  - High-side MOSFET S1 (Cds1, body diode / 3rd-quadrant)
+ *  - Low-side MOSFET S2 (Cds2, body diode / 3rd-quadrant)
  *  - Series resonant / leakage inductance Lr
  *  - Transformer magnetizing inductance Lm, turns ratio N:1 (opposite dot polarity, Flyback)
  *  - Resonant / DC-blocking capacitor Cr (primary bottom to primary GND)
- *  - Secondary rectifier D (with junction/Coss capacitance Cd) or Synchronous Rectifier SR
+ *  - Secondary SR MOSFET (with Cds_sr) or Diode (with Cd)
  *  - Output capacitor Co, load R (Vo, Io)
+ *
+ * Includes exact Lr - (Cds_sr / N^2) parasitic resonance modeling across:
+ *  - Dead-time ZVS transitions (td21 & td12)
+ *  - S1 turn-on ringing overshoot on Vds_sr & primary current iLr
+ *  - Post-ZCS S2 turn-off ringing on Vds_sr & primary current iLr
+ *  - SR MOSFET voltage rating & derating constraint enforcement in optimizer
  */
 
 import { CORE_LIBRARY, FERRITE_STEINMETZ } from './presets.js';
 
 const MU0 = 4 * Math.PI * 1e-7;
 
-/**
- * Temperature-derated Rds(on)
- */
 export function getRdsOnHot(rdsOn25, tempCoeff, tj) {
   return rdsOn25 * Math.max(1.0, 1 + tempCoeff * (tj - 25));
 }
@@ -26,7 +29,7 @@ export function getRdsOnHot(rdsOn25, tempCoeff, tj) {
 /**
  * Compute effective primary-side capacitances for ZVS timing (time-related)
  * and hard-switching energy loss (energy-related).
- * Reflects secondary rectifier capacitance Cd across N:1 as Cd / N^2.
+ * Reflects secondary capacitance Cds_sr (or Cd) across N:1 as Cds_sr / N^2.
  */
 export function computeEffectiveCapacitances(params) {
   const N = params.N;
@@ -54,48 +57,43 @@ export function computeEffectiveCapacitances(params) {
 }
 
 /**
- * Auto-design (synthesize) passive components (N, Lm, Lr, Cr, Co, Np, Ns, td21, td12)
- * from high-level electrical specifications.
+ * Synthesize passive components (N, Lm, Lr, Cr, Co, Np, Ns, td21, td12)
+ * for a given candidate (dMaxTarget, lrLmRatio, kRes, zvsMarginI) from specification.
  */
 export function synthesizeDesign(spec) {
   const vinMin = spec.vinMin;
   const vinNom = spec.vinNom;
   const vinMax = spec.vinMax;
 
-  // Determine worst-case (highest Vo and highest Po) across single or multi-output PDOs
   let voMax = spec.vo;
   let ioAtVoMax = spec.io;
   if (spec.outputMode === 'multi' && Array.isArray(spec.pdos) && spec.pdos.length > 0) {
     let best = spec.pdos[0];
     for (const p of spec.pdos) {
-      if (p.vo > best.vo || (p.vo === best.vo && p.io > best.io)) {
-        best = p;
-      }
+      if (p.vo > best.vo || (p.vo === best.vo && p.io > best.io)) best = p;
     }
     voMax = best.vo;
     ioAtVoMax = best.io;
   }
 
-  const fsNom = spec.fsNom * 1e3; // Hz
-  const dMax = Math.min(0.60, Math.max(0.25, spec.dMaxTarget || 0.43));
-  const lrLmRatio = Math.min(0.20, Math.max(0.02, spec.lrLmRatio || 0.06));
-  // kRes scales resonant period relative to AHB full-ZCS target (wr*ton2 ~ 1.45*pi => ton2 ~ 0.725*Tr)
-  const kRes = Math.min(1.20, Math.max(0.70, spec.kRes || 0.92));
+  const fsNom = spec.fsNom * 1e3;
+  const dMax = Math.min(0.64, Math.max(0.24, spec.dMaxTarget || 0.44));
+  const lrLmRatio = Math.min(0.20, Math.max(0.025, spec.lrLmRatio || 0.06));
+  const kRes = Math.min(1.20, Math.max(0.72, spec.kRes || 0.92));
 
-  // Effective secondary forward drop estimate
   const vfEff = spec.rect.type === 'sr'
     ? ioAtVoMax * getRdsOnHot(spec.rect.rdsOn25, spec.rect.tempCoeff, spec.tjRect) * 1.5
     : spec.rect.vf;
 
-  // 1. Turns ratio N = Dmax * Vin_min / ((Vo_max + Vf) * (1 + Lr/Lm))
-  const Nraw = (dMax * vinMin) / ((voMax + vfEff) * (1 + lrLmRatio));
+  // 1. Turns ratio N (allow direct N override from optimizer, or derive from dMax)
+  const Nraw = spec.NOverride || ((dMax * vinMin) / ((voMax + vfEff) * (1 + lrLmRatio)));
   const N = Math.max(1.0, Math.round(Nraw * 20) / 20);
 
   const vroMax = N * (voMax + vfEff);
-  const dNom = Math.min(0.70, (vroMax * (1 + lrLmRatio)) / vinNom);
-  const dMinVinMax = Math.min(0.70, (vroMax * (1 + lrLmRatio)) / vinMax);
+  const dNom = Math.min(0.72, (vroMax * (1 + lrLmRatio)) / vinNom);
+  const dMinVinMax = Math.min(0.72, (vroMax * (1 + lrLmRatio)) / vinMax);
 
-  // 2. Effective capacitances for ZVS sizing
+  // 2. Effective capacitances (explicitly incorporating Cds1, Cds2, Cstray, and Cds_sr/N^2!)
   const caps = computeEffectiveCapacitances({
     N,
     sw1: spec.sw1,
@@ -104,7 +102,7 @@ export function synthesizeDesign(spec) {
     cStray: spec.cStray
   });
 
-  // Size Lm so that at Vin_max & full load, negative magnetizing current meets S1 ZVS + margin
+  // Size Lm so negative magnetizing current overcomes Cds1 + Cds2 + Cstray + Cds_sr/N^2 at Vin_max
   const iLmAvgMax = ioAtVoMax / N;
   const vCrMinEst = vroMax * 0.80;
   let Lm = (vroMax * (1 - dNom)) / (2 * fsNom * (iLmAvgMax + (spec.zvsMarginI || 0.4)));
@@ -124,9 +122,7 @@ export function synthesizeDesign(spec) {
   const Lr_uH = Math.max(1.0, Math.round(Lm_uH * lrLmRatio * 10) / 10);
   const Lr = Lr_uH * 1e-6;
 
-  // 4. Resonant capacitor Cr sized for clean AHB secondary ZCS:
-  // In AHB Flyback, iLr starts at +Im_pk during S2 ON, so iSec returns to 0 around wr*ton2 ~ 1.45*pi.
-  // Sizing Cr = (ton2 / (1.45 * pi / kRes))^2 / Lr ensures clean ZCS at full load with minimal circulating current.
+  // 4. Resonant capacitor Cr sized for clean AHB secondary ZCS
   const ton2Nom = (1 - dNom) / fsNom;
   const targetAngle = (1.45 * Math.PI) / kRes;
   const Cr_F = Math.pow(ton2Nom / targetAngle, 2) / Lr;
@@ -148,12 +144,11 @@ export function synthesizeDesign(spec) {
   const Ns = Math.max(2, Math.round(Np / N));
   const actualN = Math.round((Np / Ns) * 100) / 100;
 
-  // 7. Initial dead times (then refined once operating point is solved)
+  // 7. Initial dead times refined by exact operating point solver
   const iNegEst = Math.max(0.35, (vroMax * (1 - dNom)) / (2 * Lm * fsNom) - iLmAvgMax);
-  const td21Est_ns = Math.min(300, Math.max(55, Math.round(((caps.cTotalTr * vinNom) / Math.max(0.3, iNegEst)) * 1e9 * 1.25)));
-  const td12Est_ns = Math.min(200, Math.max(40, Math.round(((caps.cTotalTr * vinNom) / Math.max(0.6, iLmPkEst)) * 1e9 * 1.35)));
+  const td21Est_ns = Math.min(320, Math.max(50, Math.round(((caps.cTotalTr * vinNom) / Math.max(0.3, iNegEst)) * 1e9 * 1.25)));
+  const td12Est_ns = Math.min(220, Math.max(35, Math.round(((caps.cTotalTr * vinNom) / Math.max(0.6, iLmPkEst)) * 1e9 * 1.35)));
 
-  // Refine dead times directly with the exact operating point solver!
   const draft = {
     ...spec,
     N: actualN,
@@ -171,13 +166,13 @@ export function synthesizeDesign(spec) {
   try {
     const check = solveOperatingPoint(draft, { vin: vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
     if (check.zvs.s1.tdRecommended !== null) {
-      td21_ns = Math.min(350, Math.max(35, Math.round(check.zvs.s1.tdRecommended * 1e9)));
+      td21_ns = Math.min(380, Math.max(35, Math.round(check.zvs.s1.tdRecommended * 1e9)));
     }
     if (check.zvs.s2.tdRecommended !== null) {
-      td12_ns = Math.min(250, Math.max(30, Math.round(check.zvs.s2.tdRecommended * 1e9)));
+      td12_ns = Math.min(260, Math.max(30, Math.round(check.zvs.s2.tdRecommended * 1e9)));
     }
   } catch (_) {
-    // Keep analytical estimate if refinement fails
+    // Keep analytical estimate
   }
 
   return {
@@ -193,17 +188,14 @@ export function synthesizeDesign(spec) {
     fr_kHz: 1 / (2 * Math.PI * Math.sqrt(Lr * Cr)) / 1e3,
     dNom,
     dMaxCalc: dMax,
+    lrLmActual: +(Lr_uH / Lm_uH).toFixed(3),
     iLmPkEst
   };
 }
 
 /**
  * Simulate dead-time transition S2 -> S1 (td21) using fine-step RK2 integration.
- * Accurately handles:
- *  - Secondary still conducting (clamped at -Vro, Leff = Lr, Ceff = C_hb)
- *  - Secondary ZCS complete (unclamped, Leff = Lm + Lr, Ceff = C_hb + Cd/N^2)
- *  - Reaching ZVS (Vsw clamps at Vin, S1 body diode / 3rd quadrant conducts)
- *  - Excessive dead time (ip reverses > 0, S1 body diode turns off, Vsw rings back down!)
+ * Explicitly accounts for Cds1 + Cds2 + Cstray + Cds_sr/N^2 and tracks clamping current for ringing analysis.
  */
 export function simulateDeadTime21({
   td, vin, vro, Lm, Lr, vCr, iLr0, iLm0, secConducting0,
@@ -221,6 +213,7 @@ export function simulateDeadTime21({
 
   let tdMin = null;
   let tdMax = null;
+  let iAtClamp = 0;
   let bodyDiodeActive = false;
   let reachedZvsEver = false;
   let vSwPeakEver = 0;
@@ -320,7 +313,10 @@ export function simulateDeadTime21({
 
       if (vSw >= vin) {
         vSw = vin;
-        if (tdMin === null) tdMin = t + dt;
+        if (tdMin === null) {
+          tdMin = t + dt;
+          iAtClamp = Math.abs(iLr);
+        }
         reachedZvsEver = true;
         if (iLr < 0) {
           bodyDiodeActive = true;
@@ -346,7 +342,10 @@ export function simulateDeadTime21({
 
       if (vSw >= vin) {
         vSw = vin;
-        if (tdMin === null) tdMin = t + dt;
+        if (tdMin === null) {
+          tdMin = t + dt;
+          iAtClamp = Math.abs(iLr);
+        }
         reachedZvsEver = true;
         if (iLr < 0) {
           bodyDiodeActive = true;
@@ -378,6 +377,7 @@ export function simulateDeadTime21({
     vDs1On,
     iLrAtTd,
     iLmAtTd,
+    iAtClamp,
     dtCondEnergy: dtCondEnergyAtTd,
     dtCondTime: dtCondTimeAtTd,
     iBodyDiodePeak: iBodyDiodePeakAtTd,
@@ -394,7 +394,7 @@ export function simulateDeadTime21({
 
 /**
  * Simulate dead-time transition S1 -> S2 (td12).
- * Positive I_m_pk discharges Vsw from Vin down to 0 through Cds1 + Cds2 + Cstray + Cd/N^2.
+ * Positive Im_pk discharges Vsw from Vin down to 0 through Cds1 + Cds2 + Cstray + Cds_sr/N^2.
  */
 export function simulateDeadTime12({
   td, vin, Lm, Lr, vCr, iLr0, cTotalTr, vsd2, recordTrace = false
@@ -525,10 +525,6 @@ export function simulateDeadTime12({
 /**
  * Exact piecewise-analytical evaluation of one AHB Flyback switching cycle
  * for given (I0, Vc0, D) at fixed Ts.
- * Properly handles:
- *  - Delayed secondary turn-on tauStart (when Vc2 <= Vro*(1+Lr/Lm) and I2 > 0)
- *  - Secondary ZCS sub-interval + post-ZCS magnetizing ZVS extension
- *  - Non-ZCS secondary overlap commutation if ton2 ends before iSec reaches 0
  */
 function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) {
   const tAct = Math.max(200e-9, Ts - td12 - td21);
@@ -541,18 +537,17 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
   const wr = 1 / Math.sqrt(Lr * Cr);
   const Zr = Math.sqrt(Lr / Cr);
 
-  // --- Interval 1: S1 ON (duration ton1) ---
+  // Interval 1: S1 ON
   const c1 = Math.cos(w1 * ton1);
   const s1 = Math.sin(w1 * ton1);
   const I1 = I0 * c1 + ((vin - Vc0) / Z1) * s1;
   const Vc1 = vin - (vin - Vc0) * c1 + I0 * Z1 * s1;
 
-  // --- Interval 2: Dead time td12 ---
+  // Interval 2: td12
   const I2 = I1;
   const Vc2 = Vc1 + (I1 * td12 * 0.5) / Cr;
 
-  // --- Interval 3: S2 ON (duration ton2) ---
-  // Secondary conducts once vCr > vro * (1 + Lr/Lm)
+  // Interval 3: S2 ON
   const vThresh = vro * (1 + Lr / Lm);
   let tauStart = 0;
   let I2s = I2;
@@ -586,6 +581,7 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
   let qSecPri = 0;
   let secReachedZcs = true;
   let tc = 0;
+  let vCrAtZcs = Vc2s;
   const remTon2 = ton2 - tauStart;
 
   if (secConducted && remTon2 > 1e-10) {
@@ -614,6 +610,7 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
     const iLmTc = I2s - (vro / Lm) * tc;
     const iLrTc = I2s * cw + ((vro - Vc2s) / Zr) * sw;
     const vCrTc = vro - (vro - Vc2s) * cw + I2s * Zr * sw;
+    vCrAtZcs = vCrTc;
 
     const intILm = I2s * tc - 0.5 * (vro / Lm) * tc * tc;
     const intILr = Cr * (vCrTc - Vc2s);
@@ -630,7 +627,6 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
       I3_m = iLmTc;
       I3_r = iLrTc;
       Vc3 = vCrTc;
-      // Add brief secondary commutation charge when S1 turns on under non-ZCS
       const iDiff = Math.max(0, I3_m - I3_r);
       const vComm = Math.max(20, vin + vro - Vc3);
       const tComm = (Lr * iDiff) / vComm;
@@ -642,14 +638,13 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
     Vc3 = Vc2 * Math.cos(w1 * ton2) + I2 * Z1 * Math.sin(w1 * ton2);
   }
 
-  // --- Interval 4: Dead time td21 ---
-  // Note: periodic magnetizing state closes via I3_m -> I0
+  // Interval 4: td21
   const Iend = I3_m + ((0.5 * vin - Vc3) / Ltot) * td21;
   const VcEnd = Vc3 + (0.5 * (I3_r + Iend) * td21) / Cr;
   const ioCalc = (N * qSecPri) / Ts;
 
   return {
-    I1, Vc1, I2, Vc2, I2s, Vc2s, I3_m, I3_r, Vc3,
+    I1, Vc1, I2, Vc2, I2s, Vc2s, I3_m, I3_r, Vc3, vCrAtZcs,
     Iend, VcEnd,
     ton1, ton2, tauStart, tc,
     secConducted, secReachedZcs,
@@ -657,9 +652,6 @@ function evaluateCycle(I0, Vc0, D, { vin, vro, Lm, Lr, Cr, N, Ts, td12, td21 }) 
   };
 }
 
-/**
- * Solve 3x3 linear system A*x = b via partial-pivoting Gaussian elimination.
- */
 function solve3x3(J, rhs) {
   const A = [
     [J[0][0], J[0][1], J[0][2], rhs[0]],
@@ -687,10 +679,6 @@ function solve3x3(J, rhs) {
   return x;
 }
 
-/**
- * Solve periodic steady-state (I0, Vc0, D) directly for target Io at fixed Ts
- * using 3x3 damped Newton-Raphson with backtracking line search.
- */
 function solveSteadyState3D(baseParams, ioTarget) {
   const { vin, vro, Lm, Lr, Cr, N, Ts } = baseParams;
 
@@ -745,7 +733,6 @@ function solveSteadyState3D(baseParams, ioTarget) {
       const dx = solve3x3(J, [-F[0], -F[1], -F[2]]);
       if (!dx || dx.some(v => !Number.isFinite(v))) break;
 
-      // Step clamping + Armijo backtracking line search
       const maxScale = Math.min(
         1.0,
         2.0 / Math.max(1e-9, Math.abs(dx[0])),
@@ -782,23 +769,15 @@ function solveSteadyState3D(baseParams, ioTarget) {
   return bestGlobal;
 }
 
-/**
- * Determine operating switching frequency fs for Variable-Frequency Half-Cycle ZVS Control
- * (similar to XDPS2201 / TEA2017):
- * Adapts fs between [fsMin, fsMax] so negative magnetizing current tracks the S1 ZVS requirement
- * across line, load, and USB-PD output voltages, while staying near resonant ZCS at heavy load.
- */
 function computeVariableFreqFs(params, vin, vo, io, vfEff, caps) {
   const { N, Lm, Lr, Cr, fsMin, fsMax, kRes, zvsMarginI } = params;
   const vro = N * (vo + vfEff);
   const dEst = Math.min(0.72, Math.max(0.03, (vro * (1 + Lr / Lm)) / vin));
 
-  // Resonant ZCS natural frequency target for S2 ON: wr * ton2 ~ 1.45*pi / kRes
   const targetAngle = (1.45 * Math.PI) / (kRes || 0.92);
   const ton2Res = targetAngle * Math.sqrt(Lr * Cr);
   const fsResTarget = (1 - dEst) / Math.max(250e-9, ton2Res);
 
-  // ZVS-tracking frequency: Delta_iLm/2 >= Io/N + I_zvs_req + margin
   const Ltot = Lm + Lr;
   const zZvs = Math.sqrt(Ltot / Math.max(1e-12, caps.cTotalTr));
   const vCrEst = Math.min(vin * 0.78, vro * 0.85);
@@ -808,14 +787,10 @@ function computeVariableFreqFs(params, vin, vo, io, vfEff, caps) {
   const deltaIReq = 2 * (io / N + iNegTarget);
   const fsZvsTrack = (vro * (1 - dEst)) / Math.max(1e-9, Lm * deltaIReq);
 
-  // Cap upper bound at resonant ZCS limit * 1.35 to avoid deep non-ZCS at light load
   const fsDesired = Math.min(fsZvsTrack, fsResTarget * 1.45);
   return Math.min(fsMax * 1e3, Math.max(fsMin * 1e3, fsDesired));
 }
 
-/**
- * Exact capacitive-snubbed turn-off V-I overlap energy loss per cycle.
- */
 function computeSnubbedTurnOffEnergy(iOff, vin, tf, cHb) {
   const I = Math.abs(iOff);
   if (I < 1e-5 || tf <= 0) return 0;
@@ -832,9 +807,8 @@ function computeSnubbedTurnOffEnergy(iOff, vin, tf, cHb) {
 }
 
 /**
- * Full Operating Point Solver:
- * Computes exact periodic steady-state waveforms, ZVS/Dead-time performance,
- * complete loss breakdown, efficiency, and component electrical/magnetic stresses.
+ * Full Operating Point Solver including exact Lr - (Cds_sr / N^2) parasitic resonance
+ * on Vds_sr(t), iLr(t), peak SR voltage overshoot, and ringing losses.
  */
 export function solveOperatingPoint(params, opPoint = {}) {
   const vin = opPoint.vin ?? params.vinNom;
@@ -862,7 +836,6 @@ export function solveOperatingPoint(params, opPoint = {}) {
 
   const caps = computeEffectiveCapacitances(params);
 
-  // Determine switching frequency fs
   let fs;
   if (params.controlMode === 'variable_freq') {
     fs = computeVariableFreqFs({ ...params, Lm, Lr, Cr }, vin, vo, io, vfEff, caps);
@@ -876,7 +849,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const { I0, Vc0, D, res } = solved;
   const { ton1, ton2, tauStart, tc } = res;
 
-  // --- Detailed Dead-Time Simulations ---
+  // --- Detailed Dead-Time Simulations (including Cds_sr/N^2!) ---
   const secStillOnAtTd21 = res.secConducted && !res.secReachedZcs && (res.I3_m - res.I3_r > 1e-4);
 
   const dt21Sim = simulateDeadTime21({
@@ -907,26 +880,57 @@ export function solveOperatingPoint(params, opPoint = {}) {
     recordTrace: !!opPoint.includeWaveforms
   });
 
-  // --- Sample Full Cycle Waveforms & Compute Exact RMS / Peak Metrics ---
+  // --- Exact Lr - (Cds_sr / N^2) Parasitic Resonance Model ---
   const Ltot = Lm + Lr;
+  const kM = Lm / Ltot;
+  const Lring = (Lr * Lm) / Ltot; // parallel combination seen by Cds_sr'
+  const cSecPri = Math.max(1e-13, caps.cdReflected);
+  const wRing = 1 / Math.sqrt(Lring * cSecPri);
+  const fRing_MHz = (wRing / (2 * Math.PI)) / 1e6;
+  const zRing = Math.sqrt(Lring / cSecPri);
+  const rDamp = (params.rAcPri || 0.2) + rds1Hot + N * N * (params.rAcSec || 0.01) + 4.5;
+  // Realistic damping ratio (includes core high-freq loss + winding AC skin/proximity damping)
+  const zetaRing = Math.min(0.42, Math.max(0.11, rDamp / (2 * zRing) + 0.09));
+  const wdRing = wRing * Math.sqrt(Math.max(0.05, 1 - zetaRing * zetaRing));
+
+  // Excitation 1: Start of S1 ON (after td21)
+  //  - Hard/partial ZVS residual voltage step across Lr-Cds_sr': dvp1 = vDs1On * (Lm/(Lm+Lr))
+  //  - Even under full ZVS, when Vsw clamps to Vin, Cds_sr' was carrying capacitive current
+  //    iCap1 = (Cds_sr' / Ctotal) * iAtClamp, causing real Lr-Cds_sr' ringing!
+  const dvp1 = dt21Sim.vDs1On * kM;
+  const iCap1 = (caps.cdReflected / Math.max(1e-13, caps.cTotalTr)) * (dt21Sim.iAtClamp || Math.abs(dt21Sim.iLrAtTd));
+  // Effective ringing energy dissipated at S1 turn-on due to Cds_sr
+  const eRing1 = 0.5 * cSecPri * dvp1 * dvp1 + 0.5 * Lring * iCap1 * iCap1;
+
+  // Excitation 2: Post-ZCS turn-off during S2 ON (tau > tauStart + tc)
+  //  - Primary voltage un-clamps from -Vro toward -vCrAtZcs * (Lm/(Lm+Lr))
+  const hasPostZcs = res.secConducted && res.secReachedZcs && (tauStart + tc < ton2 - 5e-9);
+  const dvpZcs = hasPostZcs ? Math.max(0, vro - res.vCrAtZcs * kM) : 0;
+  const eRingZcs = hasPostZcs ? 0.5 * cSecPri * dvpZcs * dvpZcs : 0;
+  const pCdsSrRing = (eRing1 + eRingZcs) * fs;
+
+  // --- Sample Full 1-Cycle Waveforms (Higher resolution to capture Lr-Cds_sr ringing cleanly!) ---
   const w1 = 1 / Math.sqrt(Ltot * Cr);
   const Z1 = Math.sqrt(Ltot / Cr);
   const wr = 1 / Math.sqrt(Lr * Cr);
   const Zr = Math.sqrt(Lr / Cr);
 
-  const nS1 = 96;
-  const nD12 = 24;
-  const nS2 = 128;
-  const nD21 = 24;
+  const nS1 = 160;
+  const nD12 = 28;
+  const nS2 = 180;
+  const nD21 = 28;
 
   let sumS1Sq = 0, sumS2Sq = 0, sumPriSq = 0, sumSecSq = 0, sumSec = 0;
   let iPriPk = -1e9, iPriMin = 1e9, iLmMax = -1e9, iLmMin = 1e9, iSecPk = 0;
   let vCrMax = -1e9, vCrMin = 1e9;
+  let vDiodeIdealMax = 0;
+  let vDiodePeakWithRing = 0;
+
   const waveforms = opPoint.includeWaveforms ? {
-    t: [], vSw: [], vDs1: [], iLr: [], iLm: [], iSec: [], vCr: [], g1: [], g2: []
+    t: [], vSw: [], vDs1: [], iLr: [], iLm: [], iSec: [], vCr: [], vDsSr: [], g1: [], g2: []
   } : null;
 
-  const pushPt = (t, vSw, iLr, iLm, iSec, vCr, g1, g2) => {
+  const pushPt = (t, vSw, iLr, iLm, iSec, vCr, vDsSr, g1, g2) => {
     if (!waveforms) return;
     waveforms.t.push(t);
     waveforms.vSw.push(vSw);
@@ -935,19 +939,34 @@ export function solveOperatingPoint(params, opPoint = {}) {
     waveforms.iLm.push(iLm);
     waveforms.iSec.push(iSec);
     waveforms.vCr.push(vCr);
+    waveforms.vDsSr.push(vDsSr);
     waveforms.g1.push(g1);
     waveforms.g2.push(g2);
   };
 
-  // Segment 1: S1 ON
+  // Segment 1: S1 ON (with exact Lr - Cds_sr' damped resonance!)
   const dt1 = ton1 / nS1;
   for (let i = 0; i < nS1; i++) {
     const tau = (i + 0.5) * dt1;
     const c = Math.cos(w1 * tau);
     const s = Math.sin(w1 * tau);
-    const iLr = I0 * c + ((vin - Vc0) / Z1) * s;
-    const iLm = iLr;
+    const iLm = I0 * c + ((vin - Vc0) / Z1) * s;
     const vCr = vin - (vin - Vc0) * c + I0 * Z1 * s;
+
+    // Damped Lr-Cds_sr' oscillation at start of S1 ON
+    const env1 = Math.exp(-zetaRing * wRing * tau);
+    const cosR1 = Math.cos(wdRing * tau);
+    const sinR1 = Math.sin(wdRing * tau);
+    const vpEq = (vin - vCr) * kM;
+    const vpRing = env1 * (-dvp1 * cosR1 + (iCap1 * zRing - (zetaRing * dvp1) / Math.sqrt(1 - zetaRing * zetaRing)) * sinR1);
+    const diLrRing = env1 * ((dvp1 / zRing) * sinR1 + iCap1 * cosR1);
+
+    const iLr = iLm + diLrRing;
+    const vDsSrIdeal = Math.max(0, vo + vpEq / N);
+    const vDsSr = Math.max(0, vo + (vpEq + vpRing) / N);
+
+    if (vDsSrIdeal > vDiodeIdealMax) vDiodeIdealMax = vDsSrIdeal;
+    if (vDsSr > vDiodePeakWithRing) vDiodePeakWithRing = vDsSr;
 
     sumS1Sq += iLr * iLr * dt1;
     sumPriSq += iLr * iLr * dt1;
@@ -958,10 +977,10 @@ export function solveOperatingPoint(params, opPoint = {}) {
     if (vCr > vCrMax) vCrMax = vCr;
     if (vCr < vCrMin) vCrMin = vCr;
 
-    pushPt(i * dt1, vin, iLr, iLm, 0, vCr, 1, 0);
+    pushPt(i * dt1, vin, iLr, iLm, 0, vCr, vDsSr, 1, 0);
   }
 
-  // Segment 2: td12
+  // Segment 2: td12 (Cds_sr discharges along with Cds1 & Cds2!)
   const dt2 = td12 / nD12;
   for (let i = 0; i < nD12; i++) {
     const frac = i / nD12;
@@ -976,11 +995,12 @@ export function solveOperatingPoint(params, opPoint = {}) {
     } else if (dt12Sim.tdMin !== null && tLocal >= dt12Sim.tdMin) {
       vSw = 0;
     }
+    const vDsSr = Math.max(0, vo + ((vSw - res.Vc1) * kM) / N);
     sumPriSq += iLr * iLr * dt2;
-    pushPt(ton1 + tLocal, vSw, iLr, iLr, 0, res.Vc1, 0, 0);
+    pushPt(ton1 + tLocal, vSw, iLr, iLr, 0, res.Vc1, vDsSr, 0, 0);
   }
 
-  // Segment 3: S2 ON (pre-conduction tauStart, resonant conduction tc, post-ZCS)
+  // Segment 3: S2 ON (with post-ZCS Lr - Cds_sr' ringing!)
   const dt3 = ton2 / nS2;
   const cwTc = Math.cos(wr * tc);
   const swTc = Math.sin(wr * tc);
@@ -989,7 +1009,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
 
   for (let i = 0; i < nS2; i++) {
     const tau = (i + 0.5) * dt3;
-    let iLr, iLm, vCr, iSec;
+    let iLr, iLm, vCr, iSec, vDsSr;
     if (!res.secConducted || tau < tauStart) {
       const cu = Math.cos(w1 * tau);
       const su = Math.sin(w1 * tau);
@@ -997,6 +1017,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
       iLr = iLm;
       vCr = res.Vc2 * cu + res.I2 * Z1 * su;
       iSec = 0;
+      vDsSr = Math.max(0, vo - (vCr * kM) / N);
     } else if (tau <= tauStart + tc) {
       const u = tau - tauStart;
       const cw = Math.cos(wr * u);
@@ -1005,14 +1026,24 @@ export function solveOperatingPoint(params, opPoint = {}) {
       iLr = res.I2s * cw + ((vro - res.Vc2s) / Zr) * sw;
       vCr = vro - (vro - res.Vc2s) * cw + res.I2s * Zr * sw;
       iSec = Math.max(0, N * (iLm - iLr));
+      vDsSr = 0; // SR / Diode conducting
     } else {
+      // Post-ZCS: SR / Diode turns off; Lr resonates with Cds_sr'
       const u = tau - (tauStart + tc);
       const cu = Math.cos(w1 * u);
       const su = Math.sin(w1 * u);
       iLm = iLmTc * cu - (vCrTc / Z1) * su;
-      iLr = iLm;
       vCr = vCrTc * cu + iLmTc * Z1 * su;
       iSec = 0;
+
+      const env2 = Math.exp(-zetaRing * wRing * u);
+      const vpEq2 = -vCr * kM;
+      const vpRing2 = -dvpZcs * env2 * Math.cos(wdRing * u);
+      const diLrRing2 = (dvpZcs / zRing) * env2 * Math.sin(wdRing * u);
+
+      iLr = iLm + diLrRing2;
+      vDsSr = Math.max(0, vo + (vpEq2 + vpRing2) / N);
+      if (vDsSr > vDiodePeakWithRing) vDiodePeakWithRing = vDsSr;
     }
 
     sumS2Sq += iLr * iLr * dt3;
@@ -1027,10 +1058,10 @@ export function solveOperatingPoint(params, opPoint = {}) {
     if (vCr > vCrMax) vCrMax = vCr;
     if (vCr < vCrMin) vCrMin = vCr;
 
-    pushPt(ton1 + td12 + i * dt3, 0, iLr, iLm, iSec, vCr, 0, 1);
+    pushPt(ton1 + td12 + i * dt3, 0, iLr, iLm, iSec, vCr, vDsSr, 0, 1);
   }
 
-  // Segment 4: td21
+  // Segment 4: td21 (Cds_sr charges up toward Vds_sr_max along with Cds1/Cds2)
   const dt4 = td21 / nD21;
   for (let i = 0; i <= nD21; i++) {
     const frac = i / nD21;
@@ -1045,8 +1076,10 @@ export function solveOperatingPoint(params, opPoint = {}) {
       iLr = dt21Sim.trace[idx].iLr;
       iLm = dt21Sim.trace[idx].iLm;
     }
+    const vDsSr = Math.max(0, vo + ((vSw - res.Vc3) * kM) / N);
+    if (vDsSr > vDiodePeakWithRing) vDiodePeakWithRing = vDsSr;
     if (i < nD21) sumPriSq += iLr * iLr * dt4;
-    pushPt(ton1 + td12 + ton2 + tLocal, vSw, iLr, iLm, 0, res.Vc3, 0, 0);
+    pushPt(ton1 + td12 + ton2 + tLocal, vSw, iLr, iLm, 0, res.Vc3, vDsSr, 0, 0);
   }
 
   const iS1Rms = Math.sqrt(sumS1Sq / Ts);
@@ -1088,23 +1121,25 @@ export function solveOperatingPoint(params, opPoint = {}) {
 
   const pGatePri = (params.sw1.qg * 1e-9 * params.sw1.vgs + params.sw2.qg * 1e-9 * params.sw2.vgs) * fs;
 
-  const vDiodeMax = vo + ((vin - vCrMin) / N) * (Lm / Ltot);
+  // Secondary Rectifier Losses (now explicitly including Cds_sr Lr-ringing loss!)
+  const vDiodeMax = Math.max(vDiodeIdealMax, vo + ((vin - vCrMin) / N) * kM);
+  const vDiodePeak = Math.max(vDiodeMax, vDiodePeakWithRing);
   let pRectCond = 0;
-  let pRectSw = 0;
+  let pRectSw = pCdsSrRing; // Lr-Cds_sr parasitic ringing / damping loss
   let pRectGate = 0;
   if (params.rect.type === 'sr') {
     pRectCond = iSecRms * iSecRms * rdsSrHot;
     pRectGate = (params.rect.qg * 1e-9) * params.rect.vgs * fs;
     const tSrDt = (params.rect.srDeadTime || 25) * 1e-9;
-    pRectSw = params.rect.vf * (iSecPk * 0.20) * tSrDt * fs;
+    pRectSw += params.rect.vf * (iSecPk * 0.20) * tSrDt * fs;
     if (!res.secReachedZcs) {
       const iSecEnd = Math.max(0, N * (res.I3_m - res.I3_r));
-      pRectSw += 0.5 * vDiodeMax * iSecEnd * 15e-9 * fs;
+      pRectSw += 0.5 * vDiodePeak * iSecEnd * 15e-9 * fs;
     }
   } else {
     pRectCond = params.rect.vf * io + iSecRms * iSecRms * (params.rect.rd || 0);
     if (!res.secReachedZcs) {
-      pRectSw = (params.rect.qrr * 1e-9) * vDiodeMax * fs;
+      pRectSw += (params.rect.qrr * 1e-9) * vDiodePeak * fs;
     }
   }
   const pRectTotal = pRectCond + pRectSw + pRectGate;
@@ -1135,7 +1170,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const pIn = pOut + pLossTotal;
   const efficiency = pOut > 0 ? (pOut / pIn) * 100 : 0;
 
-  // --- ZVS Energy Budget for S1 (S2 -> S1) ---
+  // ZVS Energy Budget for S1
   const vCrAtS2Off = res.Vc3;
   const lEffZvs1 = secStillOnAtTd21 ? Lr : Ltot;
   const cEffZvs1 = secStillOnAtTd21 ? caps.cHbTr : caps.cTotalTr;
@@ -1149,12 +1184,19 @@ export function solveOperatingPoint(params, opPoint = {}) {
   const vOutRippleEsr = iSecPk * params.esrCo;
   const vOutRipplePP = Math.sqrt(vOutRippleCap * vOutRippleCap + vOutRippleEsr * vOutRippleEsr);
 
+  // SR MOSFET / Diode Voltage Rating Check
+  const rectVMaxRated = params.rectVMaxRated || params.rect.vMax || 100;
+  const rectDeratingPct = params.rectDeratingPct || 80;
+  const vSrAllowed = rectVMaxRated * (rectDeratingPct / 100);
+  const srVoltagePassed = vDiodePeak <= vSrAllowed;
+
   return {
     opPoint: { vin, vo, io, pOut },
     timing: {
       fs_kHz: fs / 1e3,
       Ts_us: Ts * 1e6,
       fr_kHz: (1 / (2 * Math.PI * Math.sqrt(Lr * Cr))) / 1e3,
+      fRing_MHz,
       D,
       ton1_us: ton1 * 1e6,
       ton2_us: ton2 * 1e6,
@@ -1185,9 +1227,22 @@ export function solveOperatingPoint(params, opPoint = {}) {
       vCrMin,
       vCrAvg: 0.5 * (vCrMax + vCrMin),
       vCrRipplePP: vCrMax - vCrMin,
-      vDiodeMax,
+      vDiodeMax,               // Ideal steady-state flat-top reverse voltage
+      vDiodePeakWithRing: vDiodePeak, // True peak including Lr-Cds_sr ringing overshoot!
+      vDiodeOvershoot: Math.max(0, vDiodePeak - vDiodeMax),
       vOutRipplePP_mV: vOutRipplePP * 1e3,
       vDsMax: vin
+    },
+    srCheck: {
+      vRated: rectVMaxRated,
+      deratingPct: rectDeratingPct,
+      vAllowed: vSrAllowed,
+      vPeak: vDiodePeak,
+      vIdeal: vDiodeMax,
+      overshootV: Math.max(0, vDiodePeak - vDiodeMax),
+      fRing_MHz,
+      pCdsSrRing,
+      passed: srVoltagePassed
     },
     capacitances: {
       cds1_pF: params.sw1.coTr,
@@ -1234,6 +1289,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
       pGatePri,
       pRectCond,
       pRectSw,
+      pCdsSrRing,
       pRectGate,
       pRectTotal,
       pXfrmCu,
@@ -1321,9 +1377,6 @@ export function sweepDeadTime21(params, baseResult, minNs = 15, maxNs = 420, poi
   };
 }
 
-/**
- * Compute efficiency curves across 10%..100% load for Vin_min, Vin_nom, Vin_max.
- */
 export function sweepLoadEfficiency(params, vo, ioMax) {
   const loadPcts = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
   const vins = [
@@ -1351,9 +1404,6 @@ export function sweepLoadEfficiency(params, vo, ioMax) {
   });
 }
 
-/**
- * Compute Line × Load ZVS Boundary Matrix (Heatmap).
- */
 export function computeZvsMatrix(params, vo, ioMax) {
   const loadPcts = [10, 25, 50, 75, 100];
   const nVin = 5;
@@ -1383,9 +1433,6 @@ export function computeZvsMatrix(params, vo, ioMax) {
   return { loadPcts, rows };
 }
 
-/**
- * Evaluate all USB-PD / Multi-Output PDO profiles at current Vin.
- */
 export function evaluateAllPdos(params, vin) {
   if (!Array.isArray(params.pdos)) return [];
   return params.pdos.map((pdo, idx) => {
@@ -1399,6 +1446,7 @@ export function evaluateAllPdos(params, vin) {
       fs_kHz: r.timing.fs_kHz,
       D: r.timing.D,
       vCrAvg: r.voltages.vCrAvg,
+      vDiodePeak: r.voltages.vDiodePeakWithRing,
       iPriRms: r.currents.iPriRms,
       s1Zvs: r.zvs.s1.zvsStatus,
       s2Zvs: r.zvs.s2.zvsStatus,
@@ -1415,9 +1463,6 @@ const E24_BASE = [
   3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10.0
 ];
 
-/**
- * Snap a positive number to the nearest E12 or E24 standard commercial value.
- */
 export function snapToStandardValue(val, series = 'E12') {
   if (!Number.isFinite(val) || val <= 0) return val;
   const table = series === 'E24' ? E24_BASE : E12_BASE;
@@ -1438,12 +1483,13 @@ export function snapToStandardValue(val, series = 'E12') {
 }
 
 /**
- * Multi-Point Parameter Optimizer (Page 1: Spec -> Optimal Components)
- * Searches (dMaxTarget, zvsMarginI, kRes, fsNom) around the user's specification
- * using the exact periodic steady-state solver to optimize for the chosen objective:
- *  - 'efficiency': maximize efficiency while guaranteeing Full ZVS across Vin_min..Vin_max and secondary ZCS
- *  - 'zvs_margin': prioritize wider ZVS energy margin across line & load variations
- *  - 'compact': favor higher switching frequency / smaller passive & magnetic size with Full ZVS
+ * Free-Search Multi-Point Parameter Optimizer (Page 1: Spec -> Optimal Components)
+ *
+ * Does NOT require pre-constraining Dmax or Lr/Lm!
+ * Instead, automatically determines the feasible turns ratio window from the user's
+ * SR MOSFET / Diode voltage rating & derating constraint (rectVMaxRated * rectDeratingPct%),
+ * and searches across feasible (N / D, Lr/Lm, ZVS margin, kRes) accounting for
+ * Cds1, Cds2, and Cds_sr (both ZVS capacitance AND Lr-Cds_sr ringing overshoot & loss!).
  */
 export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
   let voMax = spec.vo;
@@ -1457,17 +1503,36 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     ioAtVoMax = best.io;
   }
 
-  const baseD = Math.min(0.56, Math.max(0.30, spec.dMaxTarget || 0.43));
-  const baseZvs = Math.max(0.15, spec.zvsMarginI || 0.35);
-  const baseFs = spec.fsNom;
+  const rectVMaxRated = spec.rectVMaxRated || spec.rect.vMax || 100;
+  const rectDeratingPct = spec.rectDeratingPct || 80;
+  const vSrAllowed = rectVMaxRated * (rectDeratingPct / 100);
 
-  const dOffsets = [-0.03, 0, 0.03];
+  // Estimate minimum feasible N from SR voltage rating at Vin_max:
+  // Vds_sr ≈ Vo_max + (Vin_max - N*Vo_max)/N = Vin_max / N  =>  N_min ≈ Vin_max / vSrAllowed
+  const nMinFromSr = spec.vinMax / Math.max(voMax + 12, vSrAllowed * 0.96);
+  const dMinFromSr = (nMinFromSr * (voMax + 0.5)) / spec.vinMin;
+
+  // Build free-search Dmax candidates covering the entire physically feasible region [max(0.30, dMinFromSr), 0.60]
+  const dLow = Math.min(0.56, Math.max(0.30, dMinFromSr * 0.94));
+  const dHigh = Math.min(0.60, Math.max(dLow + 0.08, 0.54));
+  const dCandidates = [];
+  const nD = 5;
+  for (let i = 0; i < nD; i++) {
+    dCandidates.push(+(dLow + (i / (nD - 1)) * (dHigh - dLow)).toFixed(3));
+  }
+
+  // Free search over Lr/Lm ratios (integrated leakage ~3.5% to external resonant ~11%)
+  const lrLmCandidates = [0.04, 0.065, 0.10];
+
+  const baseZvs = Math.max(0.15, spec.zvsMarginI || 0.35);
   const zvsScales = objective === 'zvs_margin'
-    ? [1.15, 1.45, 1.75]
+    ? [1.2, 1.6]
     : objective === 'compact'
-      ? [0.85, 1.05]
-      : [0.75, 1.0, 1.25];
-  const kResList = [0.86, 0.92, 0.98];
+      ? [0.9, 1.15]
+      : [0.85, 1.15];
+
+  const kResList = [0.88, 0.96];
+  const baseFs = spec.fsNom;
   const fsScales = objective === 'compact' ? [1.0, 1.15] : [1.0];
 
   let bestScore = -Infinity;
@@ -1476,76 +1541,86 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
 
   for (const fsScale of fsScales) {
     const fsCand = Math.min(spec.fsMax || 300, Math.max(spec.fsMin || 40, Math.round(baseFs * fsScale)));
-    for (const dOff of dOffsets) {
-      const dCand = Math.min(0.58, Math.max(0.28, +(baseD + dOff).toFixed(3)));
-      for (const zScale of zvsScales) {
-        const zCand = +(baseZvs * zScale).toFixed(2);
-        for (const kRes of kResList) {
-          evaluated++;
-          const candSpec = {
-            ...spec,
-            fsNom: fsCand,
-            dMaxTarget: dCand,
-            zvsMarginI: zCand,
-            kRes
-          };
-          const synth = synthesizeDesign(candSpec);
-          const fullParams = { ...candSpec, ...synth };
-
-          // Evaluate at Vin_nom and Vin_max (worst-case ZVS)
-          const rNom = solveOperatingPoint(fullParams, { vin: spec.vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
-          const rMax = solveOperatingPoint(fullParams, { vin: spec.vinMax, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
-
-          // Compute composite engineering score
-          let score = rNom.losses.efficiency * 2.0 + rMax.losses.efficiency * 1.0;
-
-          // Strong reward for Full ZVS across Vin_nom & Vin_max
-          if (rNom.zvs.s1.zvsStatus === 'full' && rNom.zvs.s2.zvsStatus === 'full') score += 12;
-          else if (rNom.zvs.s1.zvsStatus === 'partial') score -= 8;
-          else score -= 25;
-
-          if (rMax.zvs.s1.zvsStatus === 'full' && rMax.zvs.s2.zvsStatus === 'full') score += 14;
-          else if (rMax.zvs.s1.zvsStatus === 'partial') score -= 6;
-          else score -= 20;
-
-          // Reward secondary ZCS
-          if (rNom.timing.secReachedZcs) score += 5;
-          else score -= 8;
-
-          // Penalize core saturation
-          if (rNom.magnetics.saturated || rMax.magnetics.saturated) score -= 30;
-
-          // Penalize excessive Cr ripple (> 45% of Vin_nom)
-          if (rNom.voltages.vCrRipplePP > spec.vinNom * 0.35) score -= 4;
-
-          // Objective-specific bonuses
-          if (objective === 'zvs_margin') {
-            score += Math.min(8, rMax.zvs.s1EnergyMarginRatio * 1.5);
-          } else if (objective === 'compact') {
-            score += (rNom.timing.fs_kHz / Math.max(40, baseFs)) * 5.0;
-            score -= (synth.Lm_uH / 1000) * 2.0;
-          }
-
-          if (score > bestScore) {
-            bestScore = score;
-            bestCandidate = {
-              candSpec,
-              synth,
-              fullParams,
-              rNom,
-              rMax
+    for (const dCand of dCandidates) {
+      for (const lrLmCand of lrLmCandidates) {
+        for (const zScale of zvsScales) {
+          const zCand = +(baseZvs * zScale).toFixed(2);
+          for (const kRes of kResList) {
+            evaluated++;
+            const candSpec = {
+              ...spec,
+              fsNom: fsCand,
+              dMaxTarget: dCand,
+              lrLmRatio: lrLmCand,
+              zvsMarginI: zCand,
+              kRes,
+              rectVMaxRated,
+              rectDeratingPct
             };
+            const synth = synthesizeDesign(candSpec);
+            const fullParams = { ...candSpec, ...synth };
+
+            const rNom = solveOperatingPoint(fullParams, { vin: spec.vinNom, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+            const rMax = solveOperatingPoint(fullParams, { vin: spec.vinMax, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
+
+            // Composite engineering objective score
+            let score = rNom.losses.efficiency * 2.0 + rMax.losses.efficiency * 1.0;
+
+            // 1. HARD CONSTRAINT: Secondary SR MOSFET / Diode Voltage Rating (incl. Lr-Cds_sr ringing peak!)
+            if (rMax.srCheck.passed) {
+              score += 22;
+            } else {
+              const overV = rMax.srCheck.vPeak - rMax.srCheck.vAllowed;
+              score -= (35 + overV * 2.5);
+            }
+
+            // 2. Full ZVS across Vin_nom & Vin_max (accounting for Cds1 + Cds2 + Cds_sr/N^2)
+            if (rNom.zvs.s1.zvsStatus === 'full' && rNom.zvs.s2.zvsStatus === 'full') score += 12;
+            else if (rNom.zvs.s1.zvsStatus === 'partial') score -= 8;
+            else score -= 24;
+
+            if (rMax.zvs.s1.zvsStatus === 'full' && rMax.zvs.s2.zvsStatus === 'full') score += 14;
+            else if (rMax.zvs.s1.zvsStatus === 'partial') score -= 6;
+            else score -= 20;
+
+            // 3. Secondary ZCS & Magnetic Saturation
+            if (rNom.timing.secReachedZcs) score += 5;
+            else score -= 8;
+
+            if (rNom.magnetics.saturated || rMax.magnetics.saturated) score -= 30;
+
+            // 4. Penalize excessive Cr ripple or excessive Cds_sr ringing overshoot
+            if (rNom.voltages.vCrRipplePP > spec.vinNom * 0.35) score -= 4;
+            if (rMax.srCheck.overshootV > vSrAllowed * 0.18) score -= 4;
+
+            // 5. Objective-specific weighting
+            if (objective === 'zvs_margin') {
+              score += Math.min(9, rMax.zvs.s1EnergyMarginRatio * 1.6);
+            } else if (objective === 'compact') {
+              score += (rNom.timing.fs_kHz / Math.max(40, baseFs)) * 5.0;
+              score -= (synth.Lm_uH / 1000) * 2.0;
+            }
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestCandidate = {
+                candSpec,
+                synth,
+                fullParams,
+                rNom,
+                rMax
+              };
+            }
           }
         }
       }
     }
   }
 
-  // Also evaluate winning candidate at Vin_min and build Commercial E12/E24 suggestion
   const win = bestCandidate;
   const rMin = solveOperatingPoint(win.fullParams, { vin: spec.vinMin, vo: voMax, io: ioAtVoMax, includeWaveforms: false });
 
-  // Commercial snapped parts (realistic off-the-shelf values)
+  // Commercial snapped parts (realistic off-the-shelf E12 / standard values)
   const commLm_uH = Math.max(20, Math.round(win.synth.Lm_uH / 10) * 10);
   const commLr_uH = Math.max(1.0, Math.round(win.synth.Lr_uH * 2) / 2);
   const commCr_nF = snapToStandardValue(win.synth.Cr_nF, 'E12');
@@ -1572,9 +1647,18 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     evaluated,
     voMax,
     ioAtVoMax,
+    srConstraint: {
+      vRated: rectVMaxRated,
+      deratingPct: rectDeratingPct,
+      vAllowed: vSrAllowed,
+      vPeakMax: win.rMax.srCheck.vPeak,
+      met: win.rMax.srCheck.passed,
+      minRecommendedRatedV: Math.ceil((win.rMax.srCheck.vPeak / (rectDeratingPct / 100)) / 10) * 10
+    },
     tunedTargets: {
       fsNom: win.candSpec.fsNom,
-      dMaxTarget: win.candSpec.dMaxTarget,
+      dMaxDerived: +(rMin.timing.D).toFixed(3),
+      lrLmDerived: +(win.synth.Lr_uH / win.synth.Lm_uH).toFixed(3),
       zvsMarginI: win.candSpec.zvsMarginI,
       kRes: win.candSpec.kRes
     },
@@ -1590,4 +1674,3 @@ export function optimizeDesignFromSpec(spec, objective = 'efficiency') {
     }
   };
 }
-
