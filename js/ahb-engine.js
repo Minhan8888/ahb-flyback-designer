@@ -1525,25 +1525,23 @@ export function solveOperatingPoint(params, opPoint = {}) {
       };
     };
 
-    // --- Zoom Window 1: td(S2 -> S1) ---
+    // --- Zoom Window 1: td(S2 -> S1) (extend td21 / 2 on left & right of [0, td21]) ---
     const hasZcs21 = res.secConducted && res.secReachedZcs;
     const tPostZcs = hasZcs21 ? Math.max(0, remAfterExtra - (tDip + tauStart + tc)) : 0;
-    const preMargin21 = hasZcs21
-      ? Math.max(200e-9, Math.min(0.80e-6, tc * 0.16))
-      : Math.max(260e-9, td21 * 1.8);
-    const tStart21 = -Math.min(remAfterExtra, tPostZcs + preMargin21);
-    const postMargin21 = Math.min(ton1 * 0.45, Math.max(240e-9, td21 * 1.45));
+    const halfTd21 = 0.5 * td21;
+    const tStart21 = -Math.min(remAfterExtra, halfTd21);
+    const postMargin21 = Math.min(ton1 * 0.45, halfTd21);
     const tEnd21 = td21 + postMargin21;
     const pts21 = [];
 
-    const nPre21 = 96;
+    const nPre21 = 64;
     for (let i = 0; i <= nPre21; i++) {
       const tRel = tStart21 + (i / nPre21) * (0 - tStart21);
       const tau = Math.max(0, Math.min(remAfterExtra, remAfterExtra + tRel));
       const p = evalSeg3bPt(tau);
       pts21.push({ t: tRel, vSw: p.vSw, iLr: p.iLr, iLm: p.iLm, iSec: p.iSec, vDsSr: p.vDsSr });
     }
-    const nDt21 = 72;
+    const nDt21 = 96;
     for (let i = 1; i <= nDt21; i++) {
       const tRel = (i / nDt21) * td21;
       const trPt = interpTrace(dt21Sim.trace, tRel);
@@ -1554,7 +1552,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
       const vDsSr = Math.max(0, vo + ((vSw - res.Vc3) * kM) / N);
       pts21.push({ t: tRel, vSw, iLr, iLm, iSec, vDsSr });
     }
-    const nPost21 = 72;
+    const nPost21 = 64;
     for (let i = 0; i <= nPost21; i++) {
       const tau = (i / nPost21) * postMargin21;
       const tRel = td21 + tau;
@@ -1565,7 +1563,7 @@ export function solveOperatingPoint(params, opPoint = {}) {
       tStart: tStart21,
       tEnd: tEnd21,
       td: td21,
-      tZcsRel: hasZcs21 ? -tPostZcs : null,
+      tZcsRel: (hasZcs21 && -tPostZcs >= tStart21) ? -tPostZcs : null,
       tdMin: dt21Sim.tdMin,
       tdMax: dt21Sim.tdMax,
       vDs1On: dt21Sim.vDs1On,

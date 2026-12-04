@@ -501,7 +501,7 @@ export function drawDeadTimeZoomChart(canvas, result, params, hoverInfo = null) 
   const badge21 = z21 ? `Vds1_on=${z21.vDs1On.toFixed(0)}V` : '';
   const badge12 = z12 ? `ΔiLr=-${z12.iLrDrop.toFixed(2)}A · 步階 ${z12.iSecStep.toFixed(1)}A` : '';
 
-  drawSubPanel(0, 0, 'td(S2→S1) 放大（iLr=iLm 左側 → S1 ON 後）', badge21, z21, params.td21_ns, true);
+  drawSubPanel(0, 0, 'td(S2→S1) 放大（左右各延伸 td/2）', badge21, z21, params.td21_ns, true);
   drawSubPanel(1, panelW + gap, 'td(S1→S2) 放大（S1 OFF 前 → S2 ON 後）', badge12, z12, params.td12_ns, false);
 }
 
