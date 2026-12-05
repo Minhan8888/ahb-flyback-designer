@@ -1381,3 +1381,21 @@ table.eng-table th.num {
   width: auto;
   min-width: 140px;
 }
+
+/* Operating-point bar: wider sliders, no overlap with PDO / badge */
+.op-bar .op-slider-group {
+  flex: 1 1 420px;
+  min-width: 420px;
+  flex-wrap: nowrap;
+}
+.op-bar .op-slider-group input[type="range"] {
+  flex: 1 1 240px;
+  min-width: 240px;
+}
+.op-bar .op-slider-group label,
+.op-bar .op-slider-group .btn { flex: 0 0 auto; }
+.op-bar #p2-pdo-select-wrap { flex: 0 0 auto; }
+.op-bar #op-active-badge { flex: 1 1 100%; }
+.op-bar .op-slider-group { flex: 1 1 400px; min-width: 0; }
+.op-bar .op-slider-group input[type="range"] { flex: 1 1 160px; min-width: 160px; }
+.op-bar .op-slider-group .op-val { min-width: 0; }
