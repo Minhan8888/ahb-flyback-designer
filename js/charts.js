@@ -638,11 +638,11 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
 
     // Highlight DCM Idle zones (both Cycle 1 & Cycle 2) when tDcm_us > 0.05
     const tDcmUs = result.timing.tDcm_us || 0;
-    const tActUs = result.timing.tAct_us || TsUs;
+    const tActUs = result.timing.tAct_us || Ts_us;
     if (tDcmUs > 0.05) {
-      for (const cycOff of [0, TsUs]) {
+      for (const cycOff of [0, Ts_us]) {
         const xStart = xScale(cycOff + tActUs);
-        const xEnd = xScale(cycOff + TsUs);
+        const xEnd = xScale(cycOff + Ts_us);
         ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
         ctx.fillRect(xStart, p.top, Math.max(0, xEnd - xStart), p.h);
         if (xEnd - xStart > 44) {

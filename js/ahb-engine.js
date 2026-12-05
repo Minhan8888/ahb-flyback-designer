@@ -1192,14 +1192,19 @@ function determineConductionModeAndTiming(params, vin, vo, io, vfEff, caps) {
     if (matched) ioNomRef = matched.io;
   }
   const loadScale = Math.min(1.0, io / Math.max(0.4, ioNomRef));
-  const iNegTarget = iZvsReq + Math.max(0.08, (zvsMarginI || 0.35) * (0.20 + 0.70 * loadScale));
+  // Controller regulates the magnetizing-current negative valley (ILm_neg) at S2 turn-off.
+  // If the user fixes an explicit ILm_neg target (A), it is used directly; else ZVS-required + margin.
+  const ilmNegFixed = params.ilmNegTarget > 0 ? params.ilmNegTarget : 0;
+  const iNegTarget = ilmNegFixed > 0
+    ? ilmNegFixed
+    : iZvsReq + Math.max(0.08, (zvsMarginI || 0.35) * (0.20 + 0.70 * loadScale));
   const deltaIReq = 2 * (io / N + iNegTarget);
   const fsCrmNatural = (vro * (1 - dEst)) / Math.max(1e-9, Lm * deltaIReq);
 
   // Case 1: Light load exceeds CrM fs_max -> Transition into DCM (Frequency Foldback with idle tDcmIdle > 0)
   if (fsCrmNatural > fsMaxHz) {
     const TsAct = 1 / fsMaxHz;
-    const iNegBound = iZvsReq + Math.max(0.08, (zvsMarginI || 0.35) * 0.35);
+    const iNegBound = ilmNegFixed > 0 ? ilmNegFixed : iZvsReq + Math.max(0.08, (zvsMarginI || 0.35) * 0.35);
     const ioCritRaw = N * ((vro * (1 - dEst)) / Math.max(1e-9, 2 * Lm * fsMaxHz) - iNegBound);
     const ioCrit = Math.max(io * 1.06, Math.max(0.18, ioCritRaw));
     const etaAct = Math.max(0.05, Math.min(0.96, io / ioCrit));
@@ -1271,12 +1276,38 @@ function computeSnubbedTurnOffEnergy(iOff, vin, tf, cHb) {
 }
 
 /**
+ * Public operating-point solver.
+ * Control model (as in commercial AHB controllers): the IC regulates the NEGATIVE magnetizing
+ * current ILm_neg at S2 turn-off (sets fs in CrM), and the dead times are NOT programmed but
+ * result from the ZVS transition itself (Cds1+Cds2+Cds_sr/N^2 swing driven by ILm_neg).
+ * With params.deadTimeAuto === true, td21 / td12 are derived from the ILm_neg-driven transition.
+ */
+export function solveOperatingPoint(params, opPoint = {}) {
+  if (params.deadTimeAuto !== true) return solveOperatingPointCore(params, opPoint);
+  let p = { ...params };
+  for (let i = 0; i < 2; i++) {
+    const r = solveOperatingPointCore(p, { ...opPoint, includeWaveforms: false });
+    const t21 = r.zvs.s1.tdRecommended;
+    const t12 = r.zvs.s2.tdRecommended;
+    p = {
+      ...p,
+      td21_ns: t21 !== null ? Math.min(500, Math.max(15, Math.round(t21 * 1e9))) : p.td21_ns,
+      td12_ns: t12 !== null ? Math.min(350, Math.max(15, Math.round(t12 * 1e9))) : p.td12_ns
+    };
+  }
+  const out = solveOperatingPointCore(p, opPoint);
+  out.timing.deadTimeAuto = true;
+  out.timing.iNegTarget_A = params.ilmNegTarget > 0 ? params.ilmNegTarget : null;
+  return out;
+}
+
+/**
  * Full Operating Point Solver including:
  *  - Commercial CrM (variable frequency strictly in [fs_min, fs_max]) + Light-Load / Low-Vo DCM
  *  - Exact 5-state coupled post-S1-off transient (Cds_sr discharge & instantaneous iLr drop!)
  *  - Exact Lr - (Cds_sr / N^2) parasitic resonance on Vds_sr(t), iLr(t), peak SR voltage overshoot, and ringing losses
  */
-export function solveOperatingPoint(params, opPoint = {}) {
+function solveOperatingPointCore(params, opPoint = {}) {
   const vin = opPoint.vin ?? params.vinNom;
   const vo = opPoint.vo ?? params.vo;
   const io = Math.max(0.05, opPoint.io ?? params.io);

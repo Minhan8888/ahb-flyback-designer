@@ -103,6 +103,8 @@ const state = {
     esrCo: 0.018,
     td21_ns: 130,
     td12_ns: 50,
+    ilmNegTarget: 0,
+    deadTimeAuto: true,
     swPresetId: 'gan_650v_150m',
     sw1: null,
     sw2: null,
@@ -216,16 +218,6 @@ function populateStaticDropdowns() {
     presetSel.appendChild(opt);
   }
 
-  for (const coreId of ['p1-select-core', 'select-core']) {
-    const sel = $(coreId);
-    sel.innerHTML = '';
-    for (const c of CORE_LIBRARY) {
-      const opt = document.createElement('option');
-      opt.value = c.id;
-      opt.textContent = `${c.name} (Ae=${c.ae}mm²)`;
-      sel.appendChild(opt);
-    }
-  }
 }
 
 // ---------- Load Preset ----------
@@ -325,6 +317,8 @@ function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
     esrCo: state.spec.esrCo,
     td21_ns: chosen.td21_ns,
     td12_ns: chosen.td12_ns,
+    ilmNegTarget: state.actual.ilmNegTarget || 0,
+    deadTimeAuto: state.actual.deadTimeAuto !== false,
     swPresetId: state.spec.swPresetId,
     sw1: { ...state.spec.sw1 },
     sw2: { ...state.spec.sw2 },
@@ -437,7 +431,6 @@ function syncPage1UiFromState() {
   }
 
   // Custom Transformer Core & Winding Parameters
-  $('p1-select-core').value = s.coreId;
   $('p1-core-ae').value = s.core.ae;
   $('p1-core-ve').value = s.core.ve;
   $('p1-core-le').value = s.core.le;
@@ -675,7 +668,6 @@ function syncPage2UiFromState() {
   $('in-craux-vthresh').value = a.crAuxVThresh ?? 12;
   $('in-craux-ron').value = Math.round((a.rAuxSwOn ?? 0.045) * 1000);
 
-  $('select-core').value = a.coreId;
   if (a.core) {
     $('in-core-ae').value = a.core.ae;
     $('in-core-ve').value = a.core.ve;
@@ -687,6 +679,9 @@ function syncPage2UiFromState() {
   $('in-esr-cr').value = a.esrCr;
   $('in-esr-co').value = a.esrCo;
 
+  $('in-ilm-neg').value = a.ilmNegTarget || 0;
+  $('chk-td-auto').checked = a.deadTimeAuto !== false;
+  for (const id of ['range-td21', 'num-td21', 'range-td12', 'num-td12']) $(id).disabled = a.deadTimeAuto !== false;
   $('range-td21').value = Math.min(500, Math.max(15, a.td21_ns));
   $('num-td21').value = a.td21_ns;
   $('range-td12').value = Math.min(350, Math.max(15, a.td12_ns));
@@ -828,6 +823,14 @@ function recomputePage2() {
     includeWaveforms: true
   });
   state.lastResult = res;
+  if (state.actual.deadTimeAuto !== false) {
+    state.actual.td21_ns = Math.round(res.timing.td21_ns);
+    state.actual.td12_ns = Math.round(res.timing.td12_ns);
+    $('range-td21').value = Math.min(500, Math.max(15, state.actual.td21_ns));
+    $('num-td21').value = state.actual.td21_ns;
+    $('range-td12').value = Math.min(350, Math.max(15, state.actual.td12_ns));
+    $('num-td12').value = state.actual.td12_ns;
+  }
 
   state.lastDtSweep = sweepDeadTime21(params, res);
   state.lastZvsMatrix = computeZvsMatrix(params, vo, ioMax);
@@ -1410,14 +1413,6 @@ function bindEvents() {
     });
   });
 
-  $('p1-select-core').addEventListener('change', (e) => {
-    const c = findCorePreset(e.target.value);
-    state.spec.coreId = c.id;
-    state.spec.core = { ...c };
-    syncPage1UiFromState();
-    runPage1Optimization(false);
-  });
-
   document.querySelectorAll('[data-opt-obj]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.optObjective = btn.dataset.optObj;
@@ -1521,17 +1516,16 @@ function bindEvents() {
       recomputePage2();
     });
   });
+  bindP2Num('in-ilm-neg', v => { state.actual.ilmNegTarget = v; }, 0, 6);
+  $('chk-td-auto').addEventListener('change', (e) => {
+    state.actual.deadTimeAuto = e.target.checked;
+    syncPage2UiFromState();
+    recomputePage2();
+  });
   bindP2Num('in-craux', v => { state.actual.CrAux_nF = v; }, 0, 3000);
   bindP2Num('in-craux-vthresh', v => { state.actual.crAuxVThresh = v; }, 4, 40);
   bindP2Num('in-craux-ron', v => { state.actual.rAuxSwOn = v / 1000; }, 1, 500);
 
-  $('select-core').addEventListener('change', (e) => {
-    const c = findCorePreset(e.target.value);
-    state.actual.coreId = c.id;
-    state.actual.core = { ...c };
-    syncPage2UiFromState();
-    recomputePage2();
-  });
   bindP2Num('in-core-ae', v => { state.actual.core.ae = v; state.actual.core.name = '自訂磁芯'; }, 10, 1000);
   bindP2Num('in-core-ve', v => { state.actual.core.ve = v; state.actual.core.name = '自訂磁芯'; }, 300, 80000);
   bindP2Num('in-core-le', v => { state.actual.core.le = v; state.actual.core.name = '自訂磁芯'; }, 10, 250);

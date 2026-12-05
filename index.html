@@ -138,7 +138,7 @@
                   <input id="p1-ripple-mv" type="number" step="10" min="10" max="2000" />
                 </div>
                 <div class="field">
-                  <label for="p1-zvs-margin">ZVS 裕度 <span class="unit">A</span></label>
+                  <label for="p1-zvs-margin">ILm 負電流裕度 <span class="unit">A</span></label>
                   <input id="p1-zvs-margin" type="number" step="0.05" min="0.1" max="2.0" />
                 </div>
               </div>
@@ -284,11 +284,6 @@
                   <label for="p1-rect-qrr">二極體 Qrr <span class="unit">nC</span></label>
                   <input id="p1-rect-qrr" type="number" step="5" min="0" max="1000" />
                 </div>
-              </div>
-
-              <div class="field" style="margin-top:4px; padding-top:8px; border-top:1px dashed #E2E8F0;">
-                <label for="p1-select-core">變壓器磁芯快速模板（可直接自訂下方幾何與繞阻）</label>
-                <select id="p1-select-core"></select>
               </div>
 
               <div class="field-grid-2">
@@ -517,8 +512,6 @@
               </div>
 
               <div class="field">
-                <label for="select-core">磁芯快速模板（可直接自訂下方變壓器規格）</label>
-                <select id="select-core"></select>
               </div>
 
               <div class="field-grid-2">
@@ -570,10 +563,18 @@
           <!-- 2B. Actual Dead Time -->
           <details id="sec-deadtime" class="param-section" open>
             <summary>
-              <span>2. 實際 Dead Time 設定</span>
-              <span class="sec-tag">td21, td12</span>
+              <span>2. ILm 負電流控制 / Dead Time</span>
+              <span class="sec-tag">ILm_neg → td</span>
             </summary>
             <div class="param-body">
+              <div class="field" style="margin-bottom:8px;">
+                <label for="in-ilm-neg">ILm 負電流目標 (IC 控制量) <span class="unit">A（0 = 依 ZVS 需求＋裕度自動）</span></label>
+                <input id="in-ilm-neg" type="number" step="0.05" min="0" max="6" />
+              </div>
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:8px;">
+                <input id="chk-td-auto" type="checkbox" checked />
+                死區時間由 ILm 負電流轉態自動決定（不由 IC 直接設定）
+              </label>
               <div class="slider-row">
                 <div class="slider-head">
                   <label for="range-td21">td(S2→S1) 高側死區 <span id="hint-td21" class="opt-hint"></span></label>
