@@ -676,7 +676,6 @@ function syncPage2UiFromState() {
   }
   $('in-rac-pri').value = a.rAcPri;
   $('in-rac-sec').value = a.rAcSec;
-  $('in-esr-cr').value = a.esrCr;
   $('in-esr-co').value = a.esrCo;
 
   $('in-ilm-neg').value = a.ilmNegTarget || 0;
@@ -1533,7 +1532,6 @@ function bindEvents() {
 
   bindP2Num('in-rac-pri', v => { state.actual.rAcPri = v; }, 0.01, 5);
   bindP2Num('in-rac-sec', v => { state.actual.rAcSec = v; }, 0.001, 1);
-  bindP2Num('in-esr-cr', v => { state.actual.esrCr = v; }, 0.001, 0.5);
   bindP2Num('in-esr-co', v => { state.actual.esrCo = v; }, 0.001, 0.5);
 
   $('range-td21').addEventListener('input', (e) => {

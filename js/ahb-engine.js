@@ -1910,8 +1910,8 @@ function solveOperatingPointCore(params, opPoint = {}) {
   const shareAux = crAuxActive ? (crAux_nF / crEff_nF) : 0;
   const iCrMainRms = iPriRms * shareMain;
   const iCrAuxRms = iPriRms * shareAux;
-  const rAuxBranch = (params.esrCr || 0.025) + (params.rAuxSwOn ?? 0.045);
-  const pCrEsr = iCrMainRms * iCrMainRms * params.esrCr + iCrAuxRms * iCrAuxRms * rAuxBranch;
+  const rAuxBranch = 0 + (params.rAuxSwOn ?? 0.045);
+  const pCrEsr = iCrMainRms * 0 + iCrAuxRms * iCrAuxRms * rAuxBranch;
   const pCoEsr = iCoRms * iCoRms * params.esrCo;
 
   const pSwTotal = pS1On + pS2On + pS1Off + pS2Off;
