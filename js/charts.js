@@ -826,7 +826,7 @@ export function drawSteadyStateWaveforms(canvas, result, hoverFrac = null) {
 
     const yLim = ySr(vAllowed);
     drawGridLine(ctx, padL, yLim, padL + plotW, yLim, '#DC2626', [5, 4]);
-    const limText = `降額上限 ${vAllowed.toFixed(0)}V (${result.srCheck.deratingPct}%×${result.srCheck.vRated}V)`;
+    const limText = `降額上限 ${vAllowed.toFixed(0)}V (${result.srCheck.deratingPct}% 額定 ${result.srCheck.vRated}V)`;
     ctx.font = `600 9.5px ${FONT_MONO}`;
     const limW = ctx.measureText(limText).width + 8;
     const limY = yLim > p.top + 20 ? yLim - 16 : yLim + 4;

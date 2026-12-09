@@ -23,6 +23,13 @@ import {
 } from './ahb-engine.js';
 
 import { renderAhbSchematic } from './schematic.js';
+import {
+  isOfflineFormulaStripped,
+  isFormulaUnlocked,
+  getUnlockedFormulas,
+  lockFormulas,
+  unlockFormulasWithPassword
+} from './formula-vault.js';
 
 import {
   drawDeadTimeSweepChart,
@@ -37,6 +44,7 @@ const state = {
   activePage: 'page-design',
   presetKey: 'pd65_gan',
   projectName: 'AHB-65W-PD30',
+  suppressReportFormulas: false,
 
   // Page 1: Specifications & Optimization Inputs (NO fixed Dmax or Lr/Lm!)
   spec: {
@@ -167,6 +175,27 @@ function getVerifyEngineParams() {
     pdos: state.spec.pdos,
     peakLoadPct: state.spec.peakLoadPct || 100
   };
+}
+
+function shouldShowFormulas() {
+  return !state.suppressReportFormulas && isFormulaUnlocked();
+}
+
+function fmtInlineRefl(secCapName) {
+  const v = shouldShowFormulas() ? getUnlockedFormulas()?.inline : null;
+  return v?.reflLabel ? v.reflLabel.replace('{secCap}', secCapName) : null;
+}
+
+function fmtInlineCeq(secCapName) {
+  const v = shouldShowFormulas() ? getUnlockedFormulas()?.inline : null;
+  return v?.ceqExpr ? v.ceqExpr.replace('{secCap}', secCapName) : null;
+}
+
+function fmtInlineDerate(deratingPct, vRated) {
+  const v = shouldShowFormulas() ? getUnlockedFormulas()?.inline : null;
+  return v?.deratingExpr
+    ? v.deratingExpr.replace('{deratingPct}', deratingPct).replace('{vRated}', vRated)
+    : `降額 ${deratingPct}% / 額定 ${vRated}V`;
 }
 
 function statusBadgeHtml(status, customLabel = null) {
@@ -485,7 +514,7 @@ function renderPage1Results() {
     基準工況：<span class="mono">${opt.voMax}V / ${opt.ioAtVoMax}A (${(opt.voMax * opt.ioAtVoMax).toFixed(1)}W)</span>
     ${hasPeak ? `<br/>Peak Load (${pk.peakLoadPct}%)：<span class="mono">${pk.pPeak.toFixed(1)}W · Bpk=${rPeak.magnetics.bPeak_T.toFixed(3)}T · fs=${rPeak.timing.fs_kHz.toFixed(1)}kHz (${rPeak.timing.opMode})</span>` : ''}<br/>
     自動求得：<span class="mono">Dmax=${(opt.tunedTargets.dMaxDerived * 100).toFixed(1)}% · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}% · N=${optS.N}</span><br/>
-    ${secDevName} 耐壓上限：<span class="mono">${opt.srConstraint.vAllowed.toFixed(0)}V (${opt.srConstraint.deratingPct}%×${opt.srConstraint.vRated}V)</span>
+    ${secDevName} 耐壓上限：<span class="mono">${opt.srConstraint.vAllowed.toFixed(0)}V (${fmtInlineDerate(opt.srConstraint.deratingPct, opt.srConstraint.vRated)})</span>
     ${lv ? `<br/>低壓並聯 (${lv.voLow}V/${lv.ioLow}A)：<span class="mono">${lv.effWithoutAux.toFixed(2)}% → <strong>${lv.effWithAux.toFixed(2)}%</strong> (${lv.deltaEff >= 0 ? '+' : ''}${lv.deltaEff.toFixed(2)}%)</span>` : ''}
   `;
 
@@ -495,7 +524,7 @@ function renderPage1Results() {
     alertEl.style.display = 'flex';
     alertEl.innerHTML = `
       <span class="advice-tag">耐壓超限</span>
-      <span>在目前 Vin_max (${state.spec.vinMax}V) 與 Vo_max (${opt.voMax}V) 規格下，計入 Lr–${secCapName} 振鈴過衝後二次側峰值電壓達 <strong>${opt.srConstraint.vPeakMax.toFixed(1)} V</strong>，超出所設定的降額上限 <strong>${opt.srConstraint.vAllowed.toFixed(0)} V</strong> (${opt.srConstraint.deratingPct}% × ${opt.srConstraint.vRated}V)。建議將 ${secDevName} 耐壓提高至至少 <strong>${opt.srConstraint.minRecommendedRatedV} V</strong>。</span>
+      <span>在目前 Vin_max (${state.spec.vinMax}V) 與 Vo_max (${opt.voMax}V) 規格下，計入 Lr–${secCapName} 振鈴過衝後二次側峰值電壓達 <strong>${opt.srConstraint.vPeakMax.toFixed(1)} V</strong>，超出所設定的降額上限 <strong>${opt.srConstraint.vAllowed.toFixed(0)} V</strong> (${fmtInlineDerate(opt.srConstraint.deratingPct, opt.srConstraint.vRated)})。建議將 ${secDevName} 耐壓提高至至少 <strong>${opt.srConstraint.minRecommendedRatedV} V</strong>。</span>
     `;
   } else {
     alertEl.style.display = 'none';
@@ -508,7 +537,10 @@ function renderPage1Results() {
   const allFullZvs = [rMin, rNom, rMax].every(r => r.zvs.s1.zvsStatus === 'full' && r.zvs.s2.zvsStatus === 'full');
   const worstZvs = [rMin, rNom, rMax].some(r => r.zvs.s1.zvsStatus === 'hard') ? 'hard' : (allFullZvs ? 'full' : 'partial');
   $('p1-kpi-zvs-badge').innerHTML = statusBadgeHtml(worstZvs, allFullZvs ? '全輸入電壓 FULL ZVS' : undefined);
-  $('p1-kpi-zvs-sub').textContent = `計入 ${secCapName}/N²=${rNom.capacitances.cdReflected_pF.toFixed(1)}pF · 裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`;
+  const p1Refl = fmtInlineRefl(secCapName);
+  $('p1-kpi-zvs-sub').textContent = p1Refl
+    ? `計入 ${p1Refl}=${rNom.capacitances.cdReflected_pF.toFixed(1)}pF · 裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`
+    : `計入二次反射電容 ${rNom.capacitances.cdReflected_pF.toFixed(1)}pF · 裕度 ${rMax.zvs.s1EnergyMarginRatio.toFixed(2)}×`;
 
   $('p1-kpi-tank').textContent = `${optS.Lm_uH}µH / ${optS.Lr_uH}µH / ${optS.Cr_nF}nF`;
   $('p1-kpi-fr').textContent = `N=${optS.N.toFixed(2)} (${optS.Np}:${optS.Ns})${optS.CrAux_nF > 0 ? ` · 並聯 +${optS.CrAux_nF}nF` : ` · Lr/Lm=${(opt.tunedTargets.lrLmDerived * 100).toFixed(1)}%`}`;
@@ -533,7 +565,7 @@ function renderPage1Results() {
     : `${opt.srConstraint.vRated}V · Vf=${state.spec.rect.vf}V · Rd=${((state.spec.rect.rd || 0) * 1000).toFixed(0)}mΩ`;
   const rows = [
     ['變壓器匝比 N (Np : Ns)', `${optS.N.toFixed(2)} : 1 (${optS.Np}T : ${optS.Ns}T)`, `${commS.N.toFixed(2)} : 1 (${commS.Np}T : ${commS.Ns}T)`, `Ae=${state.spec.core.ae}mm² · Bpk=${bPeakWorst.toFixed(3)}T (≤${state.spec.core.bSat}T)`, hasPeak ? `涵蓋 Peak ${pk.peakLoadPct}% 防飽和與 SR 耐壓` : `依 ${secDevName} 耐壓 (${opt.srConstraint.vRated}V) 自動最佳化`],
-    ['激磁電感 Lm', `${optS.Lm_uH.toFixed(0)} µH`, `${commS.Lm_uH.toFixed(0)} µH`, `Ipk=${Math.max(rMax.currents.iLmMax, hasPeak ? rPeak.currents.iLmMax : 0).toFixed(2)}A · 氣隙 lg≈${rNom.magnetics.airGap_mm.toFixed(2)}mm`, `計入 Cds1+Cds2+${secCapName}/N² (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)`],
+    ['激磁電感 Lm', `${optS.Lm_uH.toFixed(0)} µH`, `${commS.Lm_uH.toFixed(0)} µH`, `Ipk=${Math.max(rMax.currents.iLmMax, hasPeak ? rPeak.currents.iLmMax : 0).toFixed(2)}A · 氣隙 lg≈${rNom.magnetics.airGap_mm.toFixed(2)}mm`, fmtInlineCeq(secCapName) ? `計入 ${fmtInlineCeq(secCapName)} (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)` : `計入總等效節點電容 (${rNom.capacitances.cTotal_pF.toFixed(1)}pF)`],
     ['諧振／漏感 Lr', `${optS.Lr_uH.toFixed(1)} µH`, `${commS.Lr_uH.toFixed(1)} µH`, `Lr/Lm=${(optS.Lr_uH / optS.Lm_uH * 100).toFixed(1)}% · Irms=${rMin.currents.iPriRms.toFixed(2)}A`, `自動最佳化漏感比兼顧效率與振鈴`],
     ['主諧振電容 Cr', `${optS.Cr_nF.toFixed(1)} nF`, `${commS.Cr_nF} nF (E12)`, `Vpk=${Math.max(rMax.voltages.vCrMax, hasPeak ? rPeak.voltages.vCrMax : 0).toFixed(0)}V (建議 ≥${vCrRated}V C0G/Film)`, `高壓調諧 fr=${optS.fr_kHz.toFixed(1)}kHz 達成次級 ZCS`]
   ];
@@ -550,7 +582,7 @@ function renderPage1Results() {
 
   rows.push(
     ['輸出電容 Co', `${optS.Co_uF.toFixed(0)} µF`, `${commS.Co_uF} µF (標準值)`, `Ico_rms=${rNom.currents.iCoRms.toFixed(2)}A · ΔVo≈${rNom.voltages.vOutRipplePP_mV.toFixed(0)}mVpp`, `滿足 ≤ ${state.spec.voRipple_mV} mVpp 輸出漣波目標`],
-    ['死區時間 td21 (S2→S1)', `${optS.td21_ns} ns`, `${commS.td21_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s1.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s1.tdMax ? Math.round(rNom.zvs.s1.tdMax * 1e9) : '∞'} ns]`, `已計入 ${secCapName}/N² 充放電時間`],
+    ['死區時間 td21 (S2→S1)', `${optS.td21_ns} ns`, `${commS.td21_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s1.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s1.tdMax ? Math.round(rNom.zvs.s1.tdMax * 1e9) : '∞'} ns]`, fmtInlineRefl(secCapName) ? `已計入 ${fmtInlineRefl(secCapName)} 充放電時間` : `已計入二次反射電容充放電時間`],
     ['死區時間 td12 (S1→S2)', `${optS.td12_ns} ns`, `${commS.td12_ns} ns`, `安全窗 [${Math.round((rNom.zvs.s2.tdMin || 0) * 1e9)} ~ ${rNom.zvs.s2.tdMax ? Math.round(rNom.zvs.s2.tdMax * 1e9) : '∞'} ns]`, `緊貼 td_min 降第三象限／體二極體損耗`],
     ['主功率開關 S1 / S2', `${(state.spec.sw1.rdsOn25 * 1000).toFixed(0)}mΩ (${(state.spec.sw1.tempCoeff * 100).toFixed(2)}%/°C)`, `耐壓 ≥ ${vSwRated} V`, `Cds1=${state.spec.sw1.coTr}pF / Cds2=${state.spec.sw2.coTr}pF · Vgs=${state.spec.sw1.vgs}V`, `Is1=${rMin.currents.iS1Rms.toFixed(2)}A / Is2=${rMin.currents.iS2Rms.toFixed(2)}A`],
     [`二次側 ${secDevName}`, secSpecSummary, `限定 ${opt.srConstraint.vRated}V (降額 ${opt.srConstraint.vAllowed.toFixed(0)}V)`, `Vpk=${opt.srConstraint.vPeakMax.toFixed(1)}V (+${rMax.srCheck.overshootV.toFixed(1)}V 振鈴)`, `${secCapName}=${state.spec.rect.cd}pF (f_ring=${rNom.srCheck.fRing_MHz.toFixed(1)}MHz)`]
@@ -580,7 +612,7 @@ function renderPage1Results() {
   `;
 
   // Optimal SVG Preview
-  renderAhbSchematic($('p1-schematic-container'), { ...state.spec, ...optS }, rNom, null);
+  renderAhbSchematic($('p1-schematic-container'), { ...state.spec, ...optS }, rNom, null, { showFormulas: shouldShowFormulas(), inlineVault: getUnlockedFormulas()?.inline || null });
 
   // Full-Line + Peak Load Check Table
   const linePoints = [
@@ -635,6 +667,9 @@ function renderPage1Results() {
       }).join('')}
     </tbody>
   `;
+
+  renderFormulaPanels();
+  scheduleLocalAutoSave();
 }
 
 // ---------- Page 2 UI Sync & Recomputation ----------
@@ -829,7 +864,7 @@ function recomputePage2() {
 
   $('op-active-badge').textContent = `${label} × ${state.opLoadPct}% (${(vo * io).toFixed(1)} W) @ ${Math.round(state.opVin)}V · ${res.timing.modeReason || res.timing.opMode}`;
 
-  renderAhbSchematic($('p2-schematic-container'), params, res, focusSidebarSection);
+  renderAhbSchematic($('p2-schematic-container'), params, res, focusSidebarSection, { showFormulas: shouldShowFormulas(), inlineVault: getUnlockedFormulas()?.inline || null });
 
   const tdMinStr = res.zvs.s1.tdMin !== null ? `${Math.round(res.zvs.s1.tdMin * 1e9)} ns` : '無法達成';
   const tdMaxStr = res.zvs.s1.tdMax !== null ? `${Math.round(res.zvs.s1.tdMax * 1e9)} ns` : '—';
@@ -841,8 +876,8 @@ function recomputePage2() {
   `;
 
   $('cd-reflect-note').innerHTML = `
-    <strong>反射電容 ${secCapName} / N²：</strong>
-    <span class="mono">${params.rect.cd} pF / ${params.N.toFixed(2)}² = <strong>${res.capacitances.cdReflected_pF.toFixed(1)} pF</strong></span>
+    <strong>${fmtInlineRefl(secCapName) ? `反射電容 ${fmtInlineRefl(secCapName)}：` : '一次側等效反射電容：'}</strong>
+    <span class="mono"><strong>${res.capacitances.cdReflected_pF.toFixed(1)} pF</strong></span>
     （佔 ZVS 總電容 <span class="mono">${res.capacitances.cdSharePct.toFixed(1)}%</span>）<br/>
     <strong>S1 關斷瞬降 ΔiLr：</strong> <span class="mono">-${res.currents.iLrDropAfterS1Off.toFixed(2)} A</span> ｜
     <strong>導通步階 iSec：</strong> <span class="mono">${res.currents.iSecStepAtSrOn.toFixed(2)} A</span> (@${res.srCheck.tSrOn_ns.toFixed(0)}ns)<br/>
@@ -876,6 +911,8 @@ function recomputePage2() {
   renderLossTabDetails(res);
   renderBomAndMagneticsTables(res, params);
   renderPage2VisibleCharts();
+  renderFormulaPanels();
+  scheduleLocalAutoSave();
 }
 
 function renderPage2VisibleCharts() {
@@ -947,7 +984,7 @@ function renderZvsTabDetails(res, params) {
   const segs = [
     { name: 'Cds1', val: cap.cds1_pF, color: '#1D4ED8' },
     { name: 'Cds2', val: cap.cds2_pF, color: '#3B82F6' },
-    { name: `${secCapName}/N²`, val: cap.cdReflected_pF, color: '#0D9488' }
+    { name: fmtInlineRefl(secCapName) || `${secCapName} 反射`, val: cap.cdReflected_pF, color: '#0D9488' }
   ];
 
   $('cap-bar-container').innerHTML = segs.map(s =>
@@ -965,7 +1002,7 @@ function renderZvsTabDetails(res, params) {
       <tr><th>ZVS 與 ${secCapName} 關鍵指標</th><th class="num">計算值</th><th class="num">備註 / 門檻</th></tr>
     </thead>
     <tbody>
-      <tr><td>總等效節點電容 Ceq (tr)</td><td class="num">${cap.cTotal_pF.toFixed(1)} pF</td><td class="num">含 ${secCapName}/N²=${cap.cdReflected_pF.toFixed(1)} pF</td></tr>
+      <tr><td>總等效節點電容 Ceq (tr)</td><td class="num">${cap.cTotal_pF.toFixed(1)} pF</td><td class="num">${fmtInlineRefl(secCapName) ? `含 ${fmtInlineRefl(secCapName)}=${cap.cdReflected_pF.toFixed(1)} pF` : `含二次反射 ${cap.cdReflected_pF.toFixed(1)} pF`}</td></tr>
       <tr><td>S1 ZVS 所需最小負向電流</td><td class="num">${res.zvs.iZvs1MinReq.toFixed(2)} A</td><td class="num">實際 |iLr|=${res.zvs.iZvs1Actual.toFixed(2)} A</td></tr>
       <tr><td>S1 電感可用儲能 vs 需求</td><td class="num">${res.zvs.s1EnergyAvail_uJ.toFixed(1)} µJ</td><td class="num">需求 ${res.zvs.s1EnergyReq_uJ.toFixed(1)} µJ (${res.zvs.s1EnergyMarginRatio.toFixed(2)}×)</td></tr>
       <tr><td>S1 安全死區窗 [td21_min, max]</td><td class="num">${s1.tdMin !== null ? Math.round(s1.tdMin * 1e9) : '--'} ~ ${s1.tdMax !== null ? Math.round(s1.tdMax * 1e9) : '∞'} ns</td><td class="num">目前 ${params.td21_ns} ns</td></tr>
@@ -991,7 +1028,7 @@ function renderZvsTabDetails(res, params) {
     advices.push({
       level: 'warn',
       tag: 'td21 過短',
-      text: `電感儲能足以達成 ZVS，但目前 td21 (${params.td21_ns} ns) 短於最小轉態時間 ${Math.round(s1.tdMin * 1e9)} ns（受 Cds1+Cds2+${secCapName}/N²=${cap.cTotal_pF.toFixed(1)}pF 影響），殘留電壓 ${s1.vDs1On.toFixed(0)}V 且激發較大二次側振鈴過衝 (+${res.srCheck.overshootV.toFixed(1)}V)。建議調增至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
+      text: `電感儲能足以達成 ZVS，但目前 td21 (${params.td21_ns} ns) 短於最小轉態時間 ${Math.round(s1.tdMin * 1e9)} ns（受總等效節點電容 ${fmtInlineCeq(secCapName) ? `${fmtInlineCeq(secCapName)}=` : ''}${cap.cTotal_pF.toFixed(1)}pF 影響），殘留電壓 ${s1.vDs1On.toFixed(0)}V 且激發較大二次側振鈴過衝 (+${res.srCheck.overshootV.toFixed(1)}V)。建議調增至 ${Math.round(s1.tdRecommended * 1e9)} ns。`
     });
   } else {
     advices.push({
@@ -1005,7 +1042,7 @@ function renderZvsTabDetails(res, params) {
     advices.push({
       level: 'err',
       tag: 'SR 耐壓',
-      text: `二次側實際峰值電壓 ${res.srCheck.vPeak.toFixed(1)}V（含 Lr–${secCapName} 振鈴 +${res.srCheck.overshootV.toFixed(1)}V）已超過降額上限 ${res.srCheck.vAllowed.toFixed(0)}V (${res.srCheck.deratingPct}% × ${res.srCheck.vRated}V)！請提高匝比 N、加裝 RC Snubber 或改選更高耐壓 SR MOSFET。`
+      text: `二次側實際峰值電壓 ${res.srCheck.vPeak.toFixed(1)}V（含 Lr–${secCapName} 振鈴 +${res.srCheck.overshootV.toFixed(1)}V）已超過降額上限 ${res.srCheck.vAllowed.toFixed(0)}V (${fmtInlineDerate(res.srCheck.deratingPct, res.srCheck.vRated)})！請提高匝比 N、加裝 RC Snubber 或改選更高耐壓 SR MOSFET。`
     });
   }
 
@@ -1021,7 +1058,7 @@ function renderZvsTabDetails(res, params) {
     advices.push({
       level: 'warn',
       tag: `${secCapName} 影響`,
-      text: `二次側反射電容 ${secCapName}/N² = ${cap.cdReflected_pF.toFixed(1)} pF 佔總 ZVS 節點電容 ${cap.cdSharePct.toFixed(1)}%，顯著拉長 td21_min 並於 CH2/CH4 產生 ${res.srCheck.fRing_MHz.toFixed(1)} MHz 寄生振鈴（過衝 +${res.srCheck.overshootV.toFixed(1)}V）。`
+      text: `二次側反射電容 ${fmtInlineRefl(secCapName) ? `${fmtInlineRefl(secCapName)} = ` : ''}${cap.cdReflected_pF.toFixed(1)} pF 佔總 ZVS 節點電容 ${cap.cdSharePct.toFixed(1)}%，顯著拉長 td21_min 並於 CH2/CH4 產生 ${res.srCheck.fRing_MHz.toFixed(1)} MHz 寄生振鈴（過衝 +${res.srCheck.overshootV.toFixed(1)}V）。`
     });
   }
 
@@ -1357,7 +1394,7 @@ function renderOffscreenSchematicSvg(params, res) {
   wrap.style.cssText = 'position:fixed; left:-9999px; top:0; width:960px; pointer-events:none;';
   document.body.appendChild(wrap);
   try {
-    renderAhbSchematic(wrap, params, res, null);
+    renderAhbSchematic(wrap, params, res, null, { showFormulas: false });
     const svg = wrap.querySelector('svg');
     return svg ? svg.outerHTML : '';
   } finally {
@@ -1366,6 +1403,8 @@ function renderOffscreenSchematicSvg(params, res) {
 }
 
 function buildFullEngineeringReport() {
+  state.suppressReportFormulas = true;
+  try {
   // Guarantee both Page 1 optimization and Page 2 verification results are up-to-date
   if (!state.optResult) {
     state.optResult = optimizeDesignFromSpec(state.spec, state.optObjective);
@@ -1567,6 +1606,13 @@ function buildFullEngineeringReport() {
 
     ${pdoReportBlock}
   `;
+  } finally {
+    state.suppressReportFormulas = false;
+    if (isFormulaUnlocked()) {
+      renderPage1Results();
+      recomputePage2();
+    }
+  }
 }
 
 function printFullEngineeringReport() {
@@ -1582,8 +1628,354 @@ function printFullEngineeringReport() {
   }, 500);
 }
 
+// ---------- Local Browser Persistence (Only on User's Own Machine) ----------
+const LS_AUTOSAVE_KEY = 'ahb_flyback_local_autosave_v2';
+const LS_PROJECTS_KEY = 'ahb_flyback_local_projects_v2';
+let autoSaveTimer = null;
+let bootReadyForSave = false;
+
+function buildCurrentSnapshot() {
+  return {
+    version: '2.4',
+    savedAt: new Date().toISOString(),
+    projectName: state.projectName || '',
+    optObjective: state.optObjective,
+    opVin: state.opVin,
+    opLoadPct: state.opLoadPct,
+    activePdoIndex: state.activePdoIndex,
+    spec: JSON.parse(JSON.stringify(state.spec)),
+    actual: JSON.parse(JSON.stringify(state.actual))
+  };
+}
+
+function applySnapshotToState(snap) {
+  if (!snap || !snap.spec || !snap.actual) return false;
+  const sp = { ...snap.spec };
+  const ac = { ...snap.actual };
+  if (sp.voRipple_mV == null) sp.voRipple_mV = 200;
+  if (sp.peakLoadPct == null) sp.peakLoadPct = 120;
+  if (!sp.core) sp.core = { ...findCorePreset(sp.coreId), name: '自訂磁芯' };
+  if (!ac.core) ac.core = { ...findCorePreset(ac.coreId), name: '自訂磁芯' };
+  if (typeof snap.projectName === 'string') state.projectName = snap.projectName;
+  state.spec = sp;
+  state.actual = ac;
+  state.optObjective = snap.optObjective || 'efficiency';
+  state.opVin = Number.isFinite(snap.opVin) ? snap.opVin : sp.vinNom;
+  state.opLoadPct = Number.isFinite(snap.opLoadPct) ? snap.opLoadPct : 100;
+  state.activePdoIndex = Number.isFinite(snap.activePdoIndex) ? snap.activePdoIndex : Math.max(0, (sp.pdos?.length || 1) - 1);
+  return true;
+}
+
+function scheduleLocalAutoSave() {
+  if (!bootReadyForSave || state.suppressReportFormulas) return;
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(LS_AUTOSAVE_KEY, JSON.stringify(buildCurrentSnapshot()));
+      const el = $('local-save-status');
+      if (el) {
+        const t = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+        el.textContent = `已自動儲存於本機瀏覽器 (${t})`;
+      }
+    } catch (_) {}
+  }, 220);
+}
+
+function readLocalProjectsMap() {
+  try {
+    const raw = localStorage.getItem(LS_PROJECTS_KEY);
+    const obj = raw ? JSON.parse(raw) : {};
+    return (obj && typeof obj === 'object') ? obj : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeLocalProjectsMap(map) {
+  try {
+    localStorage.setItem(LS_PROJECTS_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function refreshLocalProjectDropdown(selectedName = '') {
+  const sel = $('select-local-project');
+  const delBtn = $('btn-del-local-project');
+  if (!sel) return;
+  const map = readLocalProjectsMap();
+  const names = Object.keys(map).sort((a, b) => (map[b]?.savedAt || '').localeCompare(map[a]?.savedAt || ''));
+  sel.innerHTML = `<option value="">本機已存專案 (${names.length})</option>`;
+  names.forEach(name => {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  });
+  if (selectedName && map[selectedName]) {
+    sel.value = selectedName;
+  }
+  if (delBtn) {
+    delBtn.style.display = sel.value ? 'inline-flex' : 'none';
+  }
+}
+
+function saveNamedLocalProject() {
+  const name = (state.projectName || '').trim() || `AHB-${new Date().toISOString().slice(0, 10)}`;
+  state.projectName = name;
+  if ($('p1-project-name')) $('p1-project-name').value = name;
+  if ($('p2-project-name')) $('p2-project-name').value = name;
+  const map = readLocalProjectsMap();
+  map[name] = buildCurrentSnapshot();
+  writeLocalProjectsMap(map);
+  scheduleLocalAutoSave();
+  refreshLocalProjectDropdown(name);
+  const el = $('local-save-status');
+  if (el) el.textContent = `已存入本機專案庫：「${name}」`;
+}
+
+function loadNamedLocalProject(name) {
+  if (!name) {
+    if ($('btn-del-local-project')) $('btn-del-local-project').style.display = 'none';
+    return;
+  }
+  const map = readLocalProjectsMap();
+  const snap = map[name];
+  if (!snap) return;
+  if (applySnapshotToState(snap)) {
+    syncPage1UiFromState();
+    runPage1Optimization(false);
+    syncPage2UiFromState();
+    recomputePage2();
+    refreshLocalProjectDropdown(name);
+    const el = $('local-save-status');
+    if (el) el.textContent = `已從本機載入：「${name}」`;
+  }
+}
+
+function deleteNamedLocalProject() {
+  const sel = $('select-local-project');
+  if (!sel || !sel.value) return;
+  const target = sel.value;
+  const map = readLocalProjectsMap();
+  delete map[target];
+  writeLocalProjectsMap(map);
+  refreshLocalProjectDropdown('');
+  const el = $('local-save-status');
+  if (el) el.textContent = `已刪除本機紀錄：「${target}」`;
+}
+
+/* __OFFLINE_STRIP_UI_START__ */
+function buildFormulaCardGridHtml(title, cards) {
+  return `
+    <div class="formula-vault-head">
+      <h2>${escHtml(title)}</h2>
+      <span class="badge badge-ok">已授權解鎖（列印報告與本機離線檔自動排除）</span>
+    </div>
+    <div class="formula-cards-grid">
+      ${cards.map(c => `
+        <div class="formula-card">
+          <h3>${escHtml(c.title)}</h3>
+          <div class="formula-eq-list">
+            ${c.eqs.map(eq => `<div class="formula-eq">${escHtml(eq)}</div>`).join('')}
+          </div>
+          <div class="formula-note">${escHtml(c.note)}</div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderFormulaPanels() {
+  const btn = $('btn-formula-toggle');
+  const p1Panel = $('p1-formula-panel');
+  const p2Panel = $('p2-formula-panel');
+  const dtHeading = $('dt-zoom-tab-heading');
+
+  if (isOfflineFormulaStripped()) {
+    if (btn) btn.remove();
+    if (p1Panel) p1Panel.remove();
+    if (p2Panel) p2Panel.remove();
+    return;
+  }
+
+  const unlocked = shouldShowFormulas();
+  const vault = unlocked ? getUnlockedFormulas() : null;
+
+  if (btn) {
+    btn.textContent = isFormulaUnlocked() ? '🔓 公式已解鎖 (點擊鎖定)' : '🔒 公式已鎖定';
+    btn.classList.toggle('btn-formula-unlocked', isFormulaUnlocked());
+  }
+
+  if (dtHeading) {
+    dtHeading.textContent = (unlocked && vault?.inline?.dtZoomTitle)
+      ? vault.inline.dtZoomTitle
+      : '死區時間轉態放大波形（計入一次側與二次側等效節點電容耦合放電）';
+  }
+
+  if (p1Panel) {
+    if (unlocked && vault) {
+      p1Panel.style.display = 'block';
+      p1Panel.innerHTML = buildFormulaCardGridHtml(vault.p1Title, vault.p1Cards);
+    } else {
+      p1Panel.style.display = 'none';
+      p1Panel.innerHTML = '';
+    }
+  }
+
+  if (p2Panel) {
+    if (unlocked && vault) {
+      p2Panel.style.display = 'block';
+      p2Panel.innerHTML = buildFormulaCardGridHtml(vault.p2Title, vault.p2Cards);
+    } else {
+      p2Panel.style.display = 'none';
+      p2Panel.innerHTML = '';
+    }
+  }
+}
+
+/* __OFFLINE_STRIP_UI_END__ */
+
+/* __OFFLINE_STRIP_BUILDER_START__ */
+async function downloadOfflineStandaloneHtml() {
+  const btn = $('btn-download-offline');
+  const origLabel = btn ? btn.textContent : '';
+  try {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '打包離線網頁中...';
+    }
+
+    const fetchText = async (relPath) => {
+      const r = await fetch(relPath, { cache: 'no-cache' });
+      if (!r.ok) throw new Error(`無法讀取 ${relPath}`);
+      return await r.text();
+    };
+
+    const [htmlRaw, cssRaw, presetsJs, engineJs, schematicJs, chartsJs, appJs] = await Promise.all([
+      fetchText('./index.html'),
+      fetchText('./styles.css'),
+      fetchText('./js/presets.js'),
+      fetchText('./js/ahb-engine.js'),
+      fetchText('./js/schematic.js'),
+      fetchText('./js/charts.js'),
+      fetchText('./js/app.js')
+    ]);
+
+    const stripEsImportsExports = (code) => code
+      .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+      .replace(/^\s*export\s+(async\s+function|function|const|let|class)\s+/gm, '$1 ')
+      .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
+
+    // Permanently delete encrypted formula bundle & offline builder from bundled code!
+    const vaultStripped = [
+      'function isOfflineFormulaStripped() { return true; }',
+      'function isFormulaUnlocked() { return false; }',
+      'function getUnlockedFormulas() { return null; }',
+      'function lockFormulas() {}',
+      'async function unlockFormulasWithPassword() { return false; }'
+    ].join('\n');
+    const appStripped = stripEsImportsExports(
+      appJs
+        .replace(/\/\* __OFFLINE_STRIP_UI_START__ \*\/[\s\S]*?\/\* __OFFLINE_STRIP_UI_END__ \*\//g, 'function renderFormulaPanels() {}')
+        .replace(/\/\* __OFFLINE_STRIP_BUILDER_START__ \*\/[\s\S]*?\/\* __OFFLINE_STRIP_BUILDER_END__ \*\//g, '')
+        .replace(/\/\* __OFFLINE_STRIP_PW_BIND_START__ \*\/[\s\S]*?\/\* __OFFLINE_STRIP_PW_BIND_END__ \*\//g, '')
+    );
+
+    const snapshotJson = JSON.stringify(buildCurrentSnapshot()).replace(/<\/script>/gi, '<\\/script>');
+
+    const combinedJs = [
+      'window.__OFFLINE_NO_FORMULA__ = true;',
+      `window.__EMBEDDED_INITIAL_SNAPSHOT__ = ${snapshotJson};`,
+      stripEsImportsExports(presetsJs),
+      vaultStripped,
+      stripEsImportsExports(engineJs),
+      stripEsImportsExports(schematicJs),
+      stripEsImportsExports(chartsJs),
+      appStripped
+    ].join('\n\n').replace(/<\/script>/gi, '<\\/script>');
+
+    // Strip online Google Font links, external stylesheet, formula buttons/panels/modal, and module script tag
+    let outHtml = htmlRaw
+      .replace(/<!--[\s]*__OFFLINE_STRIP_START__[\s]*-->[\s\S]*?<!--[\s]*__OFFLINE_STRIP_END__[\s]*-->/g, '')
+      .replace(/<link[^>]*fonts\.googleapis\.com[^>]*>\s*/gi, '')
+      .replace(/<link[^>]*fonts\.gstatic\.com[^>]*>\s*/gi, '')
+      .replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, () => `<style>\n${cssRaw}\n</style>`)
+      .replace(/<script[^>]*src=["']js\/app\.js["'][^>]*><\/script>/i, () => `<script>\n${combinedJs}\n</script>`);
+
+    const blob = new Blob([outHtml], { type: 'text/html;charset=utf-8' });
+    const aEl = document.createElement('a');
+    const slug = (state.projectName || '').trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_') || 'AHB-Flyback-Offline';
+    aEl.href = URL.createObjectURL(blob);
+    aEl.download = `${slug}-離線單機版.html`;
+    aEl.click();
+    URL.revokeObjectURL(aEl.href);
+  } catch (err) {
+    alert('打包離線網頁失敗：' + (err?.message || err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origLabel;
+    }
+  }
+}
+/* __OFFLINE_STRIP_BUILDER_END__ */
+
 // ---------- Wire Up Event Listeners ----------
 function bindEvents() {
+  $('btn-save-local-project')?.addEventListener('click', saveNamedLocalProject);
+  $('select-local-project')?.addEventListener('change', (e) => loadNamedLocalProject(e.target.value));
+  $('btn-del-local-project')?.addEventListener('click', deleteNamedLocalProject);
+
+  /* __OFFLINE_STRIP_PW_BIND_START__ */
+  if (!isOfflineFormulaStripped()) {
+    const pwModal = $('formula-pw-modal');
+    const pwInput = $('input-formula-pw');
+    const pwErr = $('pw-error-msg');
+    const closePwModal = () => {
+      if (pwModal) pwModal.style.display = 'none';
+      if (pwInput) pwInput.value = '';
+      if (pwErr) pwErr.style.display = 'none';
+    };
+
+    $('btn-formula-toggle')?.addEventListener('click', () => {
+      if (isFormulaUnlocked()) {
+        lockFormulas();
+        renderPage1Results();
+        recomputePage2();
+      } else if (pwModal) {
+        pwModal.style.display = 'flex';
+        if (pwErr) pwErr.style.display = 'none';
+        if (pwInput) {
+          pwInput.value = '';
+          setTimeout(() => pwInput.focus(), 40);
+        }
+      }
+    });
+
+    $('btn-pw-close')?.addEventListener('click', closePwModal);
+    $('btn-pw-cancel')?.addEventListener('click', closePwModal);
+    pwModal?.addEventListener('click', (e) => {
+      if (e.target === pwModal) closePwModal();
+    });
+
+    $('form-formula-pw')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ok = await unlockFormulasWithPassword(pwInput ? pwInput.value : '');
+      if (ok) {
+        closePwModal();
+        renderPage1Results();
+        recomputePage2();
+      } else if (pwErr) {
+        pwErr.style.display = 'block';
+        pwInput?.select();
+      }
+    });
+
+    if (typeof downloadOfflineStandaloneHtml === 'function') {
+      $('btn-download-offline')?.addEventListener('click', downloadOfflineStandaloneHtml);
+    }
+  }
+  /* __OFFLINE_STRIP_PW_BIND_END__ */
+
   $('btn-export-json').addEventListener('click', exportJson);
   $('btn-import-json').addEventListener('click', () => $('file-import-json').click());
   $('file-import-json').addEventListener('change', (e) => {
@@ -1600,6 +1992,7 @@ function bindEvents() {
     state.projectName = val;
     const otherId = sourceId === 'p1-project-name' ? 'p2-project-name' : 'p1-project-name';
     if ($(otherId) && $(otherId).value !== val) $(otherId).value = val;
+    scheduleLocalAutoSave();
   };
   $('p1-project-name').addEventListener('input', (e) => onProjectNameInput(e.target.value, 'p1-project-name'));
   $('p2-project-name').addEventListener('input', (e) => onProjectNameInput(e.target.value, 'p2-project-name'));
@@ -1971,6 +2364,30 @@ function bindEvents() {
 function init() {
   bindEvents();
   loadPreset('pd65_gan');
+
+  // Restore user's local browser autosave (or embedded snapshot inside downloaded offline HTML)
+  let restored = false;
+  try {
+    const rawAuto = localStorage.getItem(LS_AUTOSAVE_KEY);
+    if (rawAuto) {
+      const snap = JSON.parse(rawAuto);
+      restored = applySnapshotToState(snap);
+    } else if (typeof window !== 'undefined' && window.__EMBEDDED_INITIAL_SNAPSHOT__) {
+      restored = applySnapshotToState(window.__EMBEDDED_INITIAL_SNAPSHOT__);
+    }
+  } catch (_) {}
+
+  if (restored) {
+    syncPage1UiFromState();
+    runPage1Optimization(false);
+    syncPage2UiFromState();
+    recomputePage2();
+  }
+
+  refreshLocalProjectDropdown();
+  renderFormulaPanels();
+  bootReadyForSave = true;
+
   if (window.location.hash === '#verify') {
     switchPage('page-verify', false);
   }

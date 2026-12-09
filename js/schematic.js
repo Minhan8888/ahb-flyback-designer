@@ -54,7 +54,9 @@ function renderHorizontalSrMosfet(cx, cy) {
   `;
 }
 
-function buildTooltipData(params, result) {
+function buildTooltipData(params, result, showFormulas = false, inlineVault = null) {
+  const reflExpr = inlineVault?.reflLabel ? inlineVault.reflLabel.replace("{secCap}", params.rect.type === "sr" ? "Cds_sr" : "Cd") : "";
+  const ceqExpr = inlineVault?.ceqExpr ? inlineVault.ceqExpr.replace("{secCap}", params.rect.type === "sr" ? "Cds_sr" : "Cd") : "";
   const isSr = params.rect.type === 'sr';
   const secCapName = isSr ? 'Cds_sr' : 'Cd';
   const secDevName = isSr ? 'SR MOSFET' : '二次側二極體 D';
@@ -199,14 +201,16 @@ function buildTooltipData(params, result) {
       rows: [
         ['td21 (S2→S1) / 安全窗', `${params.td21_ns} ns ｜ [${fmtWin(z.s1)}]`],
         ['td12 (S1→S2) / 安全窗', `${params.td12_ns} ns ｜ [${fmtWin(z.s2)}]`],
-        [`電容組成 Cds1+Cds2+${secCapName}/N²`, `${params.sw1.coTr} + ${params.sw2.coTr} + ${result.capacitances.cdReflected_pF.toFixed(1)} pF`],
+        [(showFormulas && ceqExpr) ? `電容組成 ${ceqExpr}` : '等效節點電容各項 (一次/反射)', `${params.sw1.coTr} / ${params.sw2.coTr} / ${result.capacitances.cdReflected_pF.toFixed(1)} pF`],
         ['死區體二極體／3Q 損耗', `${l.pDtTotal.toFixed(3)} W`]
       ]
     }
   };
 }
 
-export function renderAhbSchematic(container, params, result, onSectionFocus) {
+export function renderAhbSchematic(container, params, result, onSectionFocus, options = {}) {
+  const showFormulas = !!options.showFormulas;
+  const inlineVault = options.inlineVault || null;
   const s1Status = result.zvs.s1.zvsStatus;
   const s2Status = result.zvs.s2.zvsStatus;
   const isSr = params.rect.type === 'sr';
@@ -243,7 +247,8 @@ export function renderAhbSchematic(container, params, result, onSectionFocus) {
   const cds2Str = `${params.sw2.coTr} pF`;
   const secCapName = isSr ? 'Cds_sr' : 'Cd';
   const secCapStr = `${params.rect.cd} pF`;
-  const cdReflStr = `${secCapName}/N² = ${result.capacitances.cdReflected_pF.toFixed(1)} pF`;
+  const reflLbl = (showFormulas && inlineVault?.reflLabel) ? inlineVault.reflLabel.replace('{secCap}', secCapName) : '';
+  const cdReflStr = reflLbl ? `${reflLbl} = ${result.capacitances.cdReflected_pF.toFixed(1)} pF` : `反射電容 ${result.capacitances.cdReflected_pF.toFixed(1)} pF`;
   const vCrStr = `Avg ${result.voltages.vCrAvg.toFixed(0)}V`;
 
   const aux = result.crAux || { enabled: false, active: false, vThresh: 12, crAux_nF: 0 };
@@ -518,7 +523,7 @@ export function renderAhbSchematic(container, params, result, onSectionFocus) {
 
   // Wire up interactive hover tooltips (pointer near any component -> show calculated values)
   const tooltip = container.querySelector('.schematic-tooltip');
-  const tipData = buildTooltipData(params, result);
+  const tipData = buildTooltipData(params, result, showFormulas, inlineVault);
 
   const positionTooltip = (evt) => {
     const rect = container.getBoundingClientRect();

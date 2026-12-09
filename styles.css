@@ -1564,3 +1564,185 @@ table.eng-table th.num {
 .op-bar .op-slider-group { flex: 1 1 400px; min-width: 0; }
 .op-bar .op-slider-group input[type="range"] { flex: 1 1 160px; min-width: 160px; }
 .op-bar .op-slider-group .op-val { min-width: 0; }
+
+/* ---------- Local Storage Project Controls & Password Formula Vault ---------- */
+.local-proj-select {
+  height: 34px;
+  max-width: 195px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #FFFFFF;
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.local-save-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #059669;
+  font-weight: 500;
+}
+
+.btn-formula-unlocked {
+  background: #ECFDF5 !important;
+  border-color: #059669 !important;
+  color: #047857 !important;
+}
+
+.formula-vault-panel {
+  border: 1px solid #93C5FD;
+  background: #F8FAFC;
+  padding: 16px 18px;
+}
+
+.formula-vault-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #CBD5E1;
+}
+
+.formula-vault-head h2 {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1E3A8A;
+  margin: 0;
+}
+
+.formula-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .formula-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.formula-card {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  padding: 11px 13px;
+}
+
+.formula-card h3 {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0F172A;
+  margin: 0 0 7px 0;
+}
+
+.formula-eq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.formula-eq {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #1D4ED8;
+  background: #EFF6FF;
+  border-left: 3px solid #2563EB;
+  padding: 5px 8px;
+  border-radius: 4px;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.formula-note {
+  font-size: 11.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+/* Password Modal */
+.pw-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.52);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 16px;
+}
+
+.pw-modal-card {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 12px;
+  width: 100%;
+  max-width: 410px;
+  padding: 18px 20px;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.22);
+}
+
+.pw-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.pw-modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.pw-modal-desc {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.5;
+  margin: 0 0 12px 0;
+}
+
+#input-formula-pw {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #94A3B8;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+#input-formula-pw:focus {
+  outline: 2px solid var(--accent-blue);
+  border-color: var(--accent-blue);
+}
+
+.pw-error-msg {
+  font-size: 12px;
+  color: #DC2626;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.pw-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+@media print {
+  .formula-vault-panel,
+  .pw-modal-backdrop {
+    display: none !important;
+  }
+}

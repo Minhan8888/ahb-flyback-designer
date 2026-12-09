@@ -22,10 +22,19 @@
     </div>
 
     <div class="topbar-controls">
-      <button type="button" id="btn-export-json" class="btn" title="匯出目前規格與實選零件參數為 JSON">匯出 JSON</button>
+      <!-- __OFFLINE_STRIP_START__ -->
+      <button type="button" id="btn-formula-toggle" class="btn" title="輸入密碼以顯示所有設計與損耗計算公式">🔒 公式已鎖定</button>
+      <button type="button" id="btn-download-offline" class="btn" title="儲存可離線獨立執行的本機網頁（已永久刪除所有公式與密碼介面）">儲存本機離線網頁</button>
+      <!-- __OFFLINE_STRIP_END__ -->
+      <button type="button" id="btn-save-local-project" class="btn" title="將目前專案儲存至本機瀏覽器紀錄庫">儲存本機紀錄</button>
+      <select id="select-local-project" class="local-proj-select" aria-label="載入本機已存專案紀錄">
+        <option value="">本機已存專案 (0)</option>
+      </select>
+      <button type="button" id="btn-del-local-project" class="btn btn-sm" title="刪除選取的本機專案紀錄" style="display:none;">刪除紀錄</button>
+      <button type="button" id="btn-export-json" class="btn" title="匯出目前規格與實選零件參數為 JSON 檔案">匯出 JSON</button>
       <button type="button" id="btn-import-json" class="btn" title="載入先前存檔的 JSON 設定檔">載入 JSON</button>
       <input type="file" id="file-import-json" accept="application/json" hidden />
-      <button type="button" id="btn-print-report" class="btn" title="列印或另存 PDF 設計報告">列印報告</button>
+      <button type="button" id="btn-print-report" class="btn" title="列印或另存完整工程報告（不含公式）">列印報告</button>
     </div>
   </header>
 
@@ -60,6 +69,7 @@
               <div class="field">
                 <label for="p1-project-name">型號 / 專案名稱</label>
                 <input id="p1-project-name" type="text" placeholder="例如：AHB-65W-PD30-V1" maxlength="80" />
+                <span id="local-save-status" class="local-save-hint">本機自動記憶已啟用（僅存於您的電腦）</span>
               </div>
             </div>
           </div>
@@ -424,6 +434,10 @@
               <table class="eng-table" id="p1-table-line-check"></table>
             </div>
           </div>
+
+          <!-- __OFFLINE_STRIP_START__ -->
+          <div id="p1-formula-panel" class="panel-card formula-vault-panel" style="display:none;"></div>
+          <!-- __OFFLINE_STRIP_END__ -->
         </section>
       </div>
     </section>
@@ -891,7 +905,7 @@
 
               <div class="panel-block">
                 <div class="block-head">
-                  <h2>死區時間轉態放大波形（計入 Cds1 + Cds2 + Cds_sr/N² 耦合放電）</h2>
+                  <h2 id="dt-zoom-tab-heading">死區時間轉態放大波形（計入一次側與二次側等效節點電容耦合放電）</h2>
                   <span class="block-desc">左右兩圖皆於 td 前後各延伸 td/2 並自動縮放電流軸（移動滑鼠可即時讀值）</span>
                 </div>
                 <div class="chart-box">
@@ -984,6 +998,10 @@
               </div>
             </div>
           </div>
+
+          <!-- __OFFLINE_STRIP_START__ -->
+          <div id="p2-formula-panel" class="panel-card formula-vault-panel" style="display:none;"></div>
+          <!-- __OFFLINE_STRIP_END__ -->
         </section>
       </div>
     </section>
@@ -993,6 +1011,26 @@
       <span class="mono">Page 1: Multi-Point Spec Optimizer · Page 2: Exact 2-Cycle Waveform &amp; 5-State RK2 ZVS Verifier</span>
     </footer>
   </main>
+
+  <!-- __OFFLINE_STRIP_START__ -->
+  <div id="formula-pw-modal" class="pw-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="pw-modal-title">
+    <div class="pw-modal-card">
+      <div class="pw-modal-head">
+        <h3 id="pw-modal-title">🔒 解鎖工程設計與計算公式</h3>
+        <button type="button" id="btn-pw-close" class="pdo-del-btn" aria-label="關閉">×</button>
+      </div>
+      <p class="pw-modal-desc">所有數學推導與內嵌公式均已加密保護，請輸入授權密碼解鎖顯示（列印報告與下載本機離線檔不會包含任何公式）。</p>
+      <form id="form-formula-pw" autocomplete="off">
+        <input id="input-formula-pw" type="password" placeholder="請輸入公式解鎖密碼" autocomplete="off" />
+        <div id="pw-error-msg" class="pw-error-msg" style="display:none;">密碼錯誤，請重新確認。</div>
+        <div class="pw-modal-actions">
+          <button type="button" id="btn-pw-cancel" class="btn">取消</button>
+          <button type="submit" id="btn-pw-submit" class="btn btn-primary">解鎖公式</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <!-- __OFFLINE_STRIP_END__ -->
 
   <div id="print-report-root" class="print-report-root" aria-hidden="true"></div>
 
