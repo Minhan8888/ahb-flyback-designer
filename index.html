@@ -22,7 +22,6 @@
     </div>
 
     <div class="topbar-controls">
-      <select id="preset-select" class="preset-select" aria-label="選擇預設設計方案"></select>
       <button type="button" id="btn-export-json" class="btn" title="匯出目前規格與實選零件參數為 JSON">匯出 JSON</button>
       <button type="button" id="btn-import-json" class="btn" title="載入先前存檔的 JSON 設定檔">載入 JSON</button>
       <input type="file" id="file-import-json" accept="application/json" hidden />
@@ -56,6 +55,15 @@
       <div class="workbench">
         <!-- Page 1 Left: Specification Inputs -->
         <aside class="sidebar-col" aria-label="電源規格輸入">
+          <div class="param-section project-name-box">
+            <div class="param-body">
+              <div class="field">
+                <label for="p1-project-name">型號 / 專案名稱</label>
+                <input id="p1-project-name" type="text" placeholder="例如：AHB-65W-PD30-V1" maxlength="80" />
+              </div>
+            </div>
+          </div>
+
           <!-- 1A. Electrical Specs -->
           <details id="p1-sec-spec" class="param-section" open>
             <summary>
@@ -445,6 +453,15 @@
       <div class="workbench">
         <!-- Page 2 Left: Re-Enter Actual Selected Component Values -->
         <aside class="sidebar-col" aria-label="實選零件參數輸入">
+          <div class="param-section project-name-box">
+            <div class="param-body">
+              <div class="field">
+                <label for="p2-project-name">型號 / 專案名稱</label>
+                <input id="p2-project-name" type="text" placeholder="例如：AHB-65W-PD30-V1" maxlength="80" />
+              </div>
+            </div>
+          </div>
+
           <!-- 2A. Actual Transformer & Resonant Tank (OPEN by default!) -->
           <details id="sec-tank" class="param-section" open>
             <summary>
@@ -509,9 +526,6 @@
                   <label for="in-craux-ron">S_cr Rds <span class="unit">mΩ</span></label>
                   <input id="in-craux-ron" type="number" step="5" min="1" max="500" />
                 </div>
-              </div>
-
-              <div class="field">
               </div>
 
               <div class="field-grid-2">
@@ -979,6 +993,8 @@
       <span class="mono">Page 1: Multi-Point Spec Optimizer · Page 2: Exact 2-Cycle Waveform &amp; 5-State RK2 ZVS Verifier</span>
     </footer>
   </main>
+
+  <div id="print-report-root" class="print-report-root" aria-hidden="true"></div>
 
   <script type="module" src="js/app.js"></script>
 </body>

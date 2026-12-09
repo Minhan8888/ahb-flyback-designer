@@ -205,7 +205,7 @@ export function drawDeadTimeSweepChart(canvas, sweep, currentTd21Ns, vin) {
   ctx.fill();
   ctx.font = `700 10.5px ${FONT_MONO}`;
   ctx.textAlign = cx > pad.left + plotW - 85 ? 'right' : 'left';
-  ctx.fillText(`目前 ${Math.round(currentTd21Ns)}ns`, cx + (cx > pad.left + plotW - 85 ? -6 : 6), pad.top - 8);
+  ctx.fillText(`目前 ${Math.round(currentTd21Ns)}ns`, cx + (cx > pad.left + plotW - 85 ? -6 : 6), pad.top + 16);
 
   // Legend top-left
   ctx.font = `600 10.5px ${FONT_SANS}`;
@@ -967,7 +967,7 @@ export function drawLossBreakdownChart(canvas, losses) {
     { label: '二次側整流器 (D / SR)', value: losses.pRectTotal, color: '#0D9488' },
     { label: '變壓器銅損 (Cu AC)', value: losses.pXfrmCu, color: '#0284C7' },
     { label: '變壓器鐵損 (Core Steinmetz)', value: losses.pXfrmCore, color: '#475569' },
-    { label: '電容 ESR (Cr + Co)', value: losses.pCapTotal, color: '#64748B' }
+    { label: '電容損耗 (Co ESR / S_cr)', value: losses.pCapTotal, color: '#64748B' }
   ];
 
   const rowH = 30;
@@ -1021,7 +1021,7 @@ export function drawLossBreakdownChart(canvas, losses) {
  */
 export function drawEfficiencyCurves(canvas, curves) {
   const { ctx, width, height } = setupHiDPI(canvas, 260);
-  const pad = { top: 34, right: 24, bottom: 40, left: 54 };
+  const pad = { top: 34, right: 34, bottom: 40, left: 54 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
@@ -1059,8 +1059,8 @@ export function drawEfficiencyCurves(canvas, curves) {
     const isRatedDivider = maxPct > 100 && pct === 100;
     drawGridLine(ctx, x, pad.top, x, pad.top + plotH, isRatedDivider ? '#CBD5E1' : '#F1F5F9', isRatedDivider ? [4, 3] : []);
     ctx.fillStyle = isPeakTick ? '#D97706' : '#475569';
-    ctx.textAlign = 'center';
-    ctx.fillText(isPeakTick ? `Peak ${pct}%` : `${pct}%`, x, pad.top + plotH + 17);
+    ctx.textAlign = isPeakTick ? 'right' : 'center';
+    ctx.fillText(isPeakTick ? `Peak ${pct}%` : `${pct}%`, isPeakTick ? x + 10 : x, pad.top + plotH + 17);
   }
 
   ctx.font = `600 11px ${FONT_SANS}`;

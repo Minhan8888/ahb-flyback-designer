@@ -788,6 +788,7 @@ html, body {
 }
 
 .field input[type="number"],
+.field input[type="text"],
 .field select {
   width: 100%;
   height: 32px;
@@ -1347,31 +1348,195 @@ table.eng-table th.num {
 }
 
 /* ---------- Print Report Mode ---------- */
+.field input[type="text"] {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
+.project-name-box .param-body {
+  padding: 10px 12px;
+}
+
+/* Dedicated Complete Engineering Print Report (hidden on screen, sole output on print) */
+.print-report-root {
+  display: none;
+}
+
+.rpt-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  border-bottom: 2px solid #0F172A;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+
+.rpt-header h1 {
+  font-size: 18px;
+  font-weight: 700;
+  color: #0F172A;
+  margin: 0 0 3px 0;
+}
+
+.rpt-header .rpt-sub {
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.rpt-meta {
+  text-align: right;
+  font-size: 11.5px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.rpt-meta .rpt-model {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1D4ED8;
+}
+
+.rpt-sec {
+  margin-bottom: 14px;
+}
+
+.rpt-sec-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0F172A;
+  background: #F1F5F9;
+  border-left: 4px solid #1D4ED8;
+  padding: 5px 10px;
+  margin: 0 0 8px 0;
+}
+
+.rpt-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.rpt-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rpt-kpi {
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  padding: 7px 9px;
+  background: #FFFFFF;
+}
+
+.rpt-kpi .k-lbl {
+  font-size: 10.5px;
+  color: #64748B;
+  font-weight: 600;
+}
+
+.rpt-kpi .k-val {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: #0F172A;
+  margin: 2px 0;
+}
+
+.rpt-kpi .k-sub {
+  font-size: 10px;
+  color: #475569;
+}
+
+.rpt-kv-table,
+.rpt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.rpt-kv-table th,
+.rpt-kv-table td,
+.rpt-table th,
+.rpt-table td {
+  border: 1px solid #CBD5E1;
+  padding: 4px 7px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.rpt-table th,
+.rpt-kv-table th {
+  background: #F8FAFC;
+  font-weight: 700;
+  color: #1E293B;
+}
+
+.rpt-table td.num,
+.rpt-table th.num,
+.rpt-kv-table td.num {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.rpt-fig {
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: #FFFFFF;
+  margin-bottom: 8px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.rpt-fig-cap {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  margin-bottom: 4px;
+}
+
+.rpt-fig img,
+.rpt-fig svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.rpt- schematic-svg .sch-interactive {
+  cursor: default;
+}
+
+.rpt-avoid-break {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.rpt-page-break {
+  break-before: page;
+  page-break-before: always;
+}
+
 @media print {
-  body {
-    background: #FFFFFF;
-    font-size: 11.5px;
+  @page {
+    size: A4 portrait;
+    margin: 10mm 10mm 12mm 10mm;
   }
-  .topbar-controls,
-  .sidebar-col,
-  .op-bar,
-  .tab-nav,
-  .no-print {
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    font-size: 11px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .topbar,
+  .page-shell {
     display: none !important;
   }
-  .workbench {
-    display: block;
-  }
-  .tab-panel {
-    display: flex !important;
-    page-break-inside: avoid;
-    border-top: 1px solid #CBD5E1;
-  }
-  .schematic-card,
-  .kpi-card,
-  .tab-shell {
-    box-shadow: none;
-    border-color: #CBD5E1;
+  .print-report-root {
+    display: block !important;
+    width: 100%;
   }
 }
 

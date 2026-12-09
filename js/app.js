@@ -36,6 +36,7 @@ import {
 const state = {
   activePage: 'page-design',
   presetKey: 'pd65_gan',
+  projectName: 'AHB-65W-PD30',
 
   // Page 1: Specifications & Optimization Inputs (NO fixed Dmax or Lr/Lm!)
   spec: {
@@ -207,19 +208,6 @@ function switchPage(pageId, updateHash = true) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// ---------- Populate Static Dropdowns ----------
-function populateStaticDropdowns() {
-  const presetSel = $('preset-select');
-  presetSel.innerHTML = '';
-  for (const [key, p] of Object.entries(DESIGN_PRESETS)) {
-    const opt = document.createElement('option');
-    opt.value = key;
-    opt.textContent = p.name;
-    presetSel.appendChild(opt);
-  }
-
-}
-
 // ---------- Load Preset ----------
 function loadPreset(key) {
   const p = DESIGN_PRESETS[key];
@@ -259,7 +247,7 @@ function loadPreset(key) {
     rectDeratingPct: p.rectDeratingPct || 80,
     tjRect: p.tjRect,
     coreId: coreObj.id,
-    core: { ...coreObj },
+    core: { ...coreObj, name: '自訂磁芯' },
     rAcPri: p.rAcPri,
     rAcSec: p.rAcSec,
     esrCr: p.esrCr,
@@ -352,7 +340,7 @@ function applyDesignToPage2(mode = 'optimal', goToPage2 = true) {
 function syncPage1UiFromState() {
   const s = state.spec;
   const isSr = s.rectType === 'sr';
-  $('preset-select').value = state.presetKey;
+  if ($('p1-project-name') && document.activeElement !== $('p1-project-name')) $('p1-project-name').value = state.projectName || '';
 
   document.querySelectorAll('[data-output-mode]').forEach(b => b.classList.toggle('active', b.dataset.outputMode === s.outputMode));
   document.querySelectorAll('[data-control-mode]').forEach(b => b.classList.toggle('active', b.dataset.controlMode === s.controlMode));
@@ -652,6 +640,7 @@ function renderPage1Results() {
 // ---------- Page 2 UI Sync & Recomputation ----------
 function syncPage2UiFromState() {
   const a = state.actual;
+  if ($('p2-project-name') && document.activeElement !== $('p2-project-name')) $('p2-project-name').value = state.projectName || '';
   const isSr = a.rectType === 'sr';
 
   $('in-np').value = a.Np;
@@ -1230,7 +1219,8 @@ function focusSidebarSection(secId) {
 function exportJson() {
   const payload = {
     tool: 'AHB Flyback Designer (2-Page)',
-    version: '2.2',
+    version: '2.3',
+    projectName: state.projectName || '',
     exportedAt: new Date().toISOString(),
     optObjective: state.optObjective,
     spec: state.spec,
@@ -1239,7 +1229,8 @@ function exportJson() {
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `ahb-design-${Math.round((state.lastResult?.opPoint?.pOut || state.spec.vo * state.spec.io))}W.json`;
+  const slug = (state.projectName || '').trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+  a.download = slug ? `${slug}.json` : `ahb-design-${Math.round((state.lastResult?.opPoint?.pOut || state.spec.vo * state.spec.io))}W.json`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -1267,6 +1258,7 @@ function importJsonFile(file) {
         if (ac.crAuxVThresh == null) ac.crAuxVThresh = 12;
         if (ac.rAuxSwOn == null) ac.rAuxSwOn = 0.045;
 
+        if (typeof parsed.projectName === 'string') state.projectName = parsed.projectName;
         state.spec = sp;
         state.actual = ac;
         state.optObjective = parsed.optObjective || 'efficiency';
@@ -1292,6 +1284,7 @@ function exportCsvBom() {
   const secCapName = a.rectType === 'sr' ? 'Cds_sr' : 'Cd';
   const lines = [
     ['Category', 'Parameter', 'Value', 'Unit'],
+    ['Project', 'Model / Project Name', (state.projectName || '—').replace(/,/g, ' '), ''],
     ['Operating Point', 'Conduction Mode', `${res.timing.opMode} (${res.timing.modeReason || ''})`, ''],
     ['Operating Point', 'Vin', res.opPoint.vin.toFixed(1), 'V'],
     ['Operating Point', 'Vo', res.opPoint.vo.toFixed(2), 'V'],
@@ -1337,9 +1330,260 @@ function exportCsvBom() {
   URL.revokeObjectURL(aEl.href);
 }
 
+function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderOffscreenChartDataUrl(widthPx, heightPx, drawFn) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = `position:fixed; left:-9999px; top:0; width:${widthPx}px; height:${heightPx}px; pointer-events:none;`;
+  const cv = document.createElement('canvas');
+  wrap.appendChild(cv);
+  document.body.appendChild(wrap);
+  try {
+    drawFn(cv);
+    return cv.toDataURL('image/png');
+  } finally {
+    document.body.removeChild(wrap);
+  }
+}
+
+function renderOffscreenSchematicSvg(params, res) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:fixed; left:-9999px; top:0; width:960px; pointer-events:none;';
+  document.body.appendChild(wrap);
+  try {
+    renderAhbSchematic(wrap, params, res, null);
+    const svg = wrap.querySelector('svg');
+    return svg ? svg.outerHTML : '';
+  } finally {
+    document.body.removeChild(wrap);
+  }
+}
+
+function buildFullEngineeringReport() {
+  // Guarantee both Page 1 optimization and Page 2 verification results are up-to-date
+  if (!state.optResult) {
+    state.optResult = optimizeDesignFromSpec(state.spec, state.optObjective);
+  }
+  recomputePage2();
+
+  const s = state.spec;
+  const a = state.actual;
+  const opt = state.optResult;
+  const params = getVerifyEngineParams();
+  const res = state.lastResult;
+  const { vo, ioMax, label: activeOpLabel } = getActiveVoIo();
+  const io = Math.max(0.05, ioMax * (state.opLoadPct / 100));
+
+  const isSpecSr = s.rectType === 'sr';
+  const isActSr = a.rectType === 'sr';
+  const secCapAct = isActSr ? 'Cds_sr' : 'Cd';
+  const nowStr = new Date().toLocaleString('zh-TW', { hour12: false });
+  const projTitle = (state.projectName || '').trim() || '未命名專案';
+
+  // Render high-res offscreen charts regardless of which page or tab is currently open
+  const actualSvg = renderOffscreenSchematicSvg(params, res);
+  const imgWaveforms = renderOffscreenChartDataUrl(900, 620, (cv) => drawSteadyStateWaveforms(cv, res, null));
+  const imgDtZoom = renderOffscreenChartDataUrl(900, 290, (cv) => drawDeadTimeZoomChart(cv, res, a, null));
+  const imgDtSweep = renderOffscreenChartDataUrl(900, 280, (cv) => drawDeadTimeSweepChart(cv, state.lastDtSweep, a.td21_ns, res.opPoint.vin));
+  const imgLossBars = renderOffscreenChartDataUrl(450, 270, (cv) => drawLossBreakdownChart(cv, res.losses));
+  const imgEffCurves = renderOffscreenChartDataUrl(450, 270, (cv) => drawEfficiencyCurves(cv, state.lastEffCurves));
+
+  const outSpecDesc = s.outputMode === 'multi'
+    ? s.pdos.map(p => `${p.vo}V/${p.io}A (${(p.vo * p.io).toFixed(0)}W)`).join('、')
+    : `${s.vo} V / ${s.io} A (${(s.vo * s.io).toFixed(1)} W)`;
+  const ctrlSpecDesc = s.controlMode === 'variable_freq'
+    ? `CrM 變頻 (${s.fsMin}~${s.fsMax} kHz, 基準 ${s.fsNom} kHz) + 輕載/低壓 DCM`
+    : `固定頻率 PWM (${s.fsNom} kHz)`;
+
+  const specSecDesc = isSpecSr
+    ? `SR MOSFET · 耐壓 ${s.rectVMaxRated}V (降額 ${s.rectDeratingPct}%) · Rds(on)=${(s.rect.rdsOn25 * 1000).toFixed(1)}mΩ · Cds_sr=${s.rect.cd}pF · Qg=${s.rect.qg}nC · Tj=${s.tjRect}°C`
+    : `Schottky Diode · 耐壓 ${s.rectVMaxRated}V (降額 ${s.rectDeratingPct}%) · Vf=${s.rect.vf}V · Rd=${((s.rect.rd || 0) * 1000).toFixed(0)}mΩ · Cd=${s.rect.cd}pF · Qrr=${s.rect.qrr}nC`;
+
+  const actSecDesc = isActSr
+    ? `SR MOSFET · 耐壓 ${a.rectVMaxRated}V (降額 ${a.rectDeratingPct}%) · Rds(on)=${(a.rect.rdsOn25 * 1000).toFixed(1)}mΩ · Cds_sr=${a.rect.cd}pF · Qg=${a.rect.qg}nC · Tj=${a.tjRect}°C`
+    : `Schottky Diode · 耐壓 ${a.rectVMaxRated}V (降額 ${a.rectDeratingPct}%) · Vf=${a.rect.vf}V · Rd=${((a.rect.rd || 0) * 1000).toFixed(0)}mΩ · Cd=${a.rect.cd}pF · Qrr=${a.rect.qrr}nC`;
+
+  const ilmCtrlDesc = `${a.ilmNegTarget > 0 ? `固定 ILm_neg = ${a.ilmNegTarget} A` : `自動 (依 ZVS 需求 + 裕度 ${a.zvsMarginI} A)`} ｜ Dead Time ${a.deadTimeAuto !== false ? '由轉態自動決定' : '手動設定'} (td21=${a.td21_ns}ns / td12=${a.td12_ns}ns)`;
+
+  // Ensure Page 1 DOM tables are freshly rendered so we can embed them directly
+  renderPage1Results();
+
+  const pdoReportBlock = (s.outputMode === 'multi' && state.lastPdoResults.length > 0)
+    ? `<div class="rpt-sec rpt-avoid-break">
+         <h2 class="rpt-sec-title">八、多組輸出 (USB-PD / PPS) 全工況評估總表 (@ Vin = ${Math.round(state.opVin)} V)</h2>
+         <table class="rpt-table">${$('table-pdo-summary').innerHTML}</table>
+       </div>`
+    : '';
+
+  const root = $('print-report-root');
+  root.innerHTML = `
+    <div class="rpt-header">
+      <div>
+        <h1>AHB Flyback 電源設計與完整計算驗證報告</h1>
+        <div class="rpt-sub">不對稱半橋返馳式轉換器 · 規格輸入參數、最佳化建議、實選零件電氣應力、雙週期波形與損耗分析</div>
+      </div>
+      <div class="rpt-meta">
+        <div class="rpt-model">型號 / 專案：${escHtml(projTitle)}</div>
+        <div>報表產生時間：${escHtml(nowStr)}</div>
+        <div>驗證測試工況：${escHtml(activeOpLabel)} × ${state.opLoadPct}% (${(vo * io).toFixed(1)}W) @ Vin=${Math.round(state.opVin)}V</div>
+      </div>
+    </div>
+
+    <!-- Section 1: Complete Input Parameters (Spec + Actual) -->
+    <div class="rpt-sec rpt-avoid-break">
+      <h2 class="rpt-sec-title">一、輸入規格與實選零件參數總覽</h2>
+      <div class="rpt-grid-2">
+        <table class="rpt-kv-table">
+          <thead><tr><th colspan="2">1A. 頁面 1 — 系統輸入規格與目標元件參數</th></tr></thead>
+          <tbody>
+            <tr><td>型號 / 專案名稱</td><td><strong>${escHtml(projTitle)}</strong></td></tr>
+            <tr><td>輸入電壓 Vin (min / nom / max)</td><td class="num">${s.vinMin} / ${s.vinNom} / ${s.vinMax} Vdc</td></tr>
+            <tr><td>輸出規格 (${s.outputMode === 'multi' ? '多組 PDO' : '單組固定'})</td><td>${escHtml(outSpecDesc)}</td></tr>
+            <tr><td>Peak Load 峰值負載條件</td><td class="num">${s.peakLoadPct || 100}%</td></tr>
+            <tr><td>控制架構與頻率範圍</td><td>${escHtml(ctrlSpecDesc)}</td></tr>
+            <tr><td>漣波目標 ΔVo / ILm 負電流裕度</td><td class="num">${s.voRipple_mV} mVpp / ${s.zvsMarginI} A</td></tr>
+            <tr><td>低壓並聯電容 Cr_aux 設定</td><td>${s.crAuxEnabled ? `啟用 (Vo ≤ ${s.crAuxVThresh}V, S_cr Rds=${Math.round((s.rAuxSwOn ?? 0.045) * 1000)}mΩ)` : '停用'}</td></tr>
+            <tr><td>主開關 S1/S2 參數</td><td>Rds(on)=${(s.sw1.rdsOn25 * 1000).toFixed(1)}mΩ (${(s.sw1.tempCoeff * 100).toFixed(2)}%/°C, Tj=${s.tjSwitch}°C), Cds1/2=${s.sw1.coTr}/${s.sw2.coTr}pF, Co(er)=${s.sw1.coEr}pF, Qg=${s.sw1.qg}nC@${s.sw1.vgs}V, tf=${s.sw1.tf}ns, Vsd=${s.sw1.vsd}V, Qrr=${s.sw1.qrr}nC</td></tr>
+            <tr><td>二次側整流元件參數</td><td>${escHtml(specSecDesc)}</td></tr>
+            <tr><td>磁芯幾何與繞組/Co ESR</td><td>Ae=${s.core.ae}mm², Ve=${s.core.ve}mm³, le=${s.core.le}mm, Bsat=${s.core.bSat}T ｜ Rac_pri=${s.rAcPri}Ω, Rac_sec=${s.rAcSec}Ω, Co ESR=${s.esrCo}Ω</td></tr>
+          </tbody>
+        </table>
+
+        <table class="rpt-kv-table">
+          <thead><tr><th colspan="2">1B. 頁面 2 — 實選零件與控制驗證輸入參數</th></tr></thead>
+          <tbody>
+            <tr><td>實選變壓器匝數 Np : Ns (匝比 N)</td><td class="num">${a.Np} T : ${a.Ns} T (${a.N.toFixed(2)} : 1)</td></tr>
+            <tr><td>實選激磁電感 Lm / 漏感 Lr</td><td class="num">${a.Lm_uH.toFixed(1)} µH / ${a.Lr_uH.toFixed(2)} µH (Lr/Lm=${((a.Lr_uH / a.Lm_uH) * 100).toFixed(1)}%)</td></tr>
+            <tr><td>實選主諧振電容 Cr / 輸出電容 Co</td><td class="num">${a.Cr_nF.toFixed(1)} nF / ${a.Co_uF.toFixed(0)} µF (Co ESR=${a.esrCo}Ω)</td></tr>
+            <tr><td>實選低壓並聯 Cr_aux</td><td>${a.crAuxEnabled ? `${a.CrAux_nF.toFixed(1)} nF (Vo ≤ ${a.crAuxVThresh}V, Rds=${Math.round((a.rAuxSwOn ?? 0.045) * 1000)}mΩ · 目前 ${res.crAux?.active ? 'ON' : 'OFF'})` : '停用'}</td></tr>
+            <tr><td>實選磁芯 (Ae / Ve / le / Bsat)</td><td class="num">${a.core.ae} mm² / ${a.core.ve} mm³ / ${a.core.le} mm / ${a.core.bSat} T</td></tr>
+            <tr><td>繞組交流電阻 Rac_pri / Rac_sec</td><td class="num">${a.rAcPri} Ω / ${a.rAcSec} Ω</td></tr>
+            <tr><td>ILm 負電流控制與 Dead Time</td><td>${escHtml(ilmCtrlDesc)}</td></tr>
+            <tr><td>實選主開關 S1/S2 參數</td><td>Rds(on)=${(a.sw1.rdsOn25 * 1000).toFixed(1)}mΩ (${(a.sw1.tempCoeff * 100).toFixed(2)}%/°C, Tj=${a.tjSwitch}°C), Cds1/2=${a.sw1.coTr}/${a.sw2.coTr}pF, Co(er)=${a.sw1.coEr}pF, Qg=${a.sw1.qg}nC@${a.sw1.vgs}V, tf=${a.sw1.tf}ns, Vsd=${a.sw1.vsd}V, Qrr=${a.sw1.qrr}nC</td></tr>
+            <tr><td>實選二次側整流參數</td><td>${escHtml(actSecDesc)}</td></tr>
+            <tr><td>控制頻率設定</td><td>${a.controlMode === 'variable_freq' ? `CrM 變頻 [${a.fsMin} ~ ${a.fsMax} kHz] (基準 ${a.fsNom} kHz)` : `定頻 PWM ${a.fsNom} kHz`}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Section 2: Page 1 Spec Optimization & Full-Line + Peak Table -->
+    <div class="rpt-sec rpt-avoid-break">
+      <h2 class="rpt-sec-title">二、規格最佳化零件建議表與全輸入電壓 / Peak Load 檢核（最佳化目標：${state.optObjective === 'efficiency' ? '最高效率' : state.optObjective === 'size' ? '最小體積' : '寬 ZVS 裕度'}）</h2>
+      <table class="rpt-table" style="margin-bottom:8px;">${$('p1-table-optimal-bom').innerHTML}</table>
+      <table class="rpt-table">${$('p1-table-line-check').innerHTML}</table>
+    </div>
+
+    <!-- Section 3: Actual Schematic + Active Operating Point KPIs & Key Voltages/Currents -->
+    <div class="rpt-sec rpt-page-break">
+      <h2 class="rpt-sec-title">三、實選零件電路架構與測試工況主要電壓／電流計算結果（${escHtml(activeOpLabel)} × ${state.opLoadPct}% @ Vin=${Math.round(state.opVin)}V）</h2>
+      <div class="rpt-grid-4">
+        <div class="rpt-kpi">
+          <div class="k-lbl">預估整機效率 η / 總損耗</div>
+          <div class="k-val">${res.losses.efficiency.toFixed(2)}%</div>
+          <div class="k-sub">Ploss = ${res.losses.pLossTotal.toFixed(2)} W (Pin ${res.losses.pIn.toFixed(1)} W)</div>
+        </div>
+        <div class="rpt-kpi">
+          <div class="k-lbl">高側 S1 ZVS 狀態 (td21=${a.td21_ns}ns)</div>
+          <div class="k-val">${res.zvs.s1.zvsStatus.toUpperCase()}</div>
+          <div class="k-sub">Vds1_on = ${res.zvs.s1.vDs1On.toFixed(1)} V · SwOn ${res.losses.pS1On.toFixed(2)} W</div>
+        </div>
+        <div class="rpt-kpi">
+          <div class="k-lbl">低側 S2 ZVS 狀態 (td12=${a.td12_ns}ns)</div>
+          <div class="k-val">${res.zvs.s2.zvsStatus.toUpperCase()}</div>
+          <div class="k-sub">Vds2_on = ${res.zvs.s2.vDs2On.toFixed(1)} V · SwOn ${res.losses.pS2On.toFixed(2)} W</div>
+        </div>
+        <div class="rpt-kpi">
+          <div class="k-lbl">操作模式 / 切換頻率 fs</div>
+          <div class="k-val">${res.timing.fs_kHz.toFixed(1)} kHz (${res.timing.opMode})</div>
+          <div class="k-sub">D = ${(res.timing.D * 100).toFixed(1)}% · fr = ${res.timing.fr_kHz.toFixed(1)} kHz${res.timing.tDcm_us > 0.05 ? ` · DCM 閒置 ${res.timing.tDcm_us.toFixed(1)}µs` : ''}</div>
+        </div>
+      </div>
+
+      <div class="rpt-fig">
+        <div class="rpt-fig-cap">實選零件 AHB Flyback 電路架構與節點即時標註</div>
+        ${actualSvg}
+      </div>
+
+      <div class="rpt-grid-2 rpt-avoid-break">
+        <table class="rpt-table">${$('table-key-voltages').innerHTML}</table>
+        <table class="rpt-table">${$('table-key-currents').innerHTML}</table>
+      </div>
+    </div>
+
+    <!-- Section 4: 2-Cycle Steady-State Waveforms & Dead-Time Zoom -->
+    <div class="rpt-sec rpt-page-break">
+      <h2 class="rpt-sec-title">四、完整雙週期穩態波形 (0 → 2 Ts) 與死區轉態放大波形 (td21 / td12)</h2>
+      <div class="rpt-fig">
+        <div class="rpt-fig-cap">${escHtml($('wf-period-caption').textContent)}</div>
+        <img src="${imgWaveforms}" alt="雙週期同步穩態波形" />
+      </div>
+      <div class="rpt-fig">
+        <div class="rpt-fig-cap">死區時間 ZVS 轉態放大波形：左 td(S2→S1) 含 ILr=ILm 換向點；右 td(S1→S2) 含 ${secCapAct} 抽流瞬降</div>
+        <img src="${imgDtZoom}" alt="死區轉態放大波形" />
+      </div>
+    </div>
+
+    <!-- Section 5: ZVS Energy Budget, Dead-Time Sweep & Full Vin x Load ZVS Matrix -->
+    <div class="rpt-sec rpt-page-break">
+      <h2 class="rpt-sec-title">五、ZVS 能量預算、Dead Time 掃描曲線與全範圍 ZVS / 操作模式矩陣</h2>
+      <div class="rpt-grid-2 rpt-avoid-break" style="margin-bottom:8px;">
+        <table class="rpt-table">${$('table-zvs-budget').innerHTML}</table>
+        <table class="rpt-table">${$('table-zvs-matrix').innerHTML}</table>
+      </div>
+      <div class="rpt-fig">
+        <div class="rpt-fig-cap">高側死區 td21 掃描優化曲線（S1 導通殘留電壓 Vds1_on vs. 轉態總損耗）</div>
+        <img src="${imgDtSweep}" alt="Dead Time 掃描曲線" />
+      </div>
+    </div>
+
+    <!-- Section 6: Loss Breakdown & Efficiency Curves -->
+    <div class="rpt-sec rpt-avoid-break">
+      <h2 class="rpt-sec-title">六、元件損耗拆解與全負載效率曲線（${escHtml($('loss-total-caption').textContent)}）</h2>
+      <div class="rpt-grid-2">
+        <div class="rpt-fig">
+          <div class="rpt-fig-cap">各元件損耗拆解排行</div>
+          <img src="${imgLossBars}" alt="損耗拆解圖" />
+        </div>
+        <div class="rpt-fig">
+          <div class="rpt-fig-cap">不同輸入電壓下之負載效率曲線 (10% → Peak ${s.peakLoadPct || 100}%)</div>
+          <img src="${imgEffCurves}" alt="負載效率曲線" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 7: Actual vs Optimal BOM Stress & Magnetics Verification -->
+    <div class="rpt-sec rpt-avoid-break">
+      <h2 class="rpt-sec-title">七、實選零件電氣應力對照表與變壓器磁芯核算（Steinmetz 鐵損 &amp; Bpeak 防飽和驗證）</h2>
+      <table class="rpt-table" style="margin-bottom:8px;">${$('table-bom-stress').innerHTML}</table>
+      <table class="rpt-table">${$('table-magnetics').innerHTML}</table>
+    </div>
+
+    ${pdoReportBlock}
+  `;
+}
+
+function printFullEngineeringReport() {
+  buildFullEngineeringReport();
+  const prevTitle = document.title;
+  const cleanName = (state.projectName || '').trim();
+  if (cleanName) {
+    document.title = `${cleanName} - AHB Flyback 設計計算報告`;
+  }
+  window.print();
+  setTimeout(() => {
+    document.title = prevTitle;
+  }, 500);
+}
+
 // ---------- Wire Up Event Listeners ----------
 function bindEvents() {
-  $('preset-select').addEventListener('change', (e) => loadPreset(e.target.value));
   $('btn-export-json').addEventListener('click', exportJson);
   $('btn-import-json').addEventListener('click', () => $('file-import-json').click());
   $('file-import-json').addEventListener('change', (e) => {
@@ -1348,8 +1592,17 @@ function bindEvents() {
       e.target.value = '';
     }
   });
-  $('btn-print-report').addEventListener('click', () => window.print());
+  $('btn-print-report').addEventListener('click', printFullEngineeringReport);
+  window.addEventListener('beforeprint', buildFullEngineeringReport);
   $('btn-export-csv').addEventListener('click', exportCsvBom);
+
+  const onProjectNameInput = (val, sourceId) => {
+    state.projectName = val;
+    const otherId = sourceId === 'p1-project-name' ? 'p2-project-name' : 'p1-project-name';
+    if ($(otherId) && $(otherId).value !== val) $(otherId).value = val;
+  };
+  $('p1-project-name').addEventListener('input', (e) => onProjectNameInput(e.target.value, 'p1-project-name'));
+  $('p2-project-name').addEventListener('input', (e) => onProjectNameInput(e.target.value, 'p2-project-name'));
 
   // 2-Page Navigation
   document.querySelectorAll('.page-nav-btn').forEach(btn => {
@@ -1716,7 +1969,6 @@ function bindEvents() {
 
 // ---------- Boot ----------
 function init() {
-  populateStaticDropdowns();
   bindEvents();
   loadPreset('pd65_gan');
   if (window.location.hash === '#verify') {
