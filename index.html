@@ -55,6 +55,15 @@
           <span class="step-desc">重新輸入實際手邊料號數值，計算各節點電壓電流、繪製完整雙週期（0 → 2 Ts）同步波形，並分析 ZVS 與損耗</span>
         </span>
       </button>
+      <!-- __OFFLINE_STRIP_START__ -->
+      <button type="button" id="nav-page-formulas" class="page-nav-btn" data-page="page-formulas">
+        <span class="step-num" id="nav-formulas-step">🔒</span>
+        <span class="step-meta">
+          <span class="step-title">頁面 3｜完整設計與損耗數學公式總覽</span>
+          <span class="step-desc">整合規格合成、防飽和、ILm 負電流控制、ZVS 轉態、Cds_sr 振鈴與全損耗推導（密碼保護）</span>
+        </span>
+      </button>
+      <!-- __OFFLINE_STRIP_END__ -->
     </nav>
 
     <!-- ======================================================================
@@ -435,9 +444,6 @@
             </div>
           </div>
 
-          <!-- __OFFLINE_STRIP_START__ -->
-          <div id="p1-formula-panel" class="panel-card formula-vault-panel" style="display:none;"></div>
-          <!-- __OFFLINE_STRIP_END__ -->
         </section>
       </div>
     </section>
@@ -999,12 +1005,18 @@
             </div>
           </div>
 
-          <!-- __OFFLINE_STRIP_START__ -->
-          <div id="p2-formula-panel" class="panel-card formula-vault-panel" style="display:none;"></div>
-          <!-- __OFFLINE_STRIP_END__ -->
         </section>
       </div>
     </section>
+
+    <!-- __OFFLINE_STRIP_START__ -->
+    <!-- ======================================================================
+         PAGE 3: UNIFIED PASSWORD-PROTECTED ENGINEERING FORMULA REFERENCE
+         ====================================================================== -->
+    <section id="page-formulas" class="page-view" aria-label="頁面 3：完整設計與損耗數學公式總覽">
+      <div id="unified-formula-container" class="unified-formula-wrap"></div>
+    </section>
+    <!-- __OFFLINE_STRIP_END__ -->
 
     <footer class="page-footer">
       <span>AHB Flyback 線上工程設計工具 · 純瀏覽器端即時數值求解（所有設計與實選參數僅存於您的裝置）</span>

@@ -216,14 +216,29 @@ function opModeBadgeHtml(opMode, modeReason = '') {
 
 // ---------- Page Navigation ----------
 function switchPage(pageId, updateHash = true) {
-  state.activePage = pageId === 'page-verify' ? 'page-verify' : 'page-design';
+  const allowFormulasPage = !isOfflineFormulaStripped() && !!$('page-formulas');
+  if (pageId === 'page-formulas' && allowFormulasPage) {
+    state.activePage = 'page-formulas';
+  } else if (pageId === 'page-verify') {
+    state.activePage = 'page-verify';
+  } else {
+    state.activePage = 'page-design';
+  }
+
   $('page-design').classList.toggle('active', state.activePage === 'page-design');
   $('page-verify').classList.toggle('active', state.activePage === 'page-verify');
+  if ($('page-formulas')) $('page-formulas').classList.toggle('active', state.activePage === 'page-formulas');
+
   $('nav-page-design').classList.toggle('active', state.activePage === 'page-design');
   $('nav-page-verify').classList.toggle('active', state.activePage === 'page-verify');
+  if ($('nav-page-formulas')) $('nav-page-formulas').classList.toggle('active', state.activePage === 'page-formulas');
 
   if (updateHash) {
-    const hash = state.activePage === 'page-verify' ? '#verify' : '#design';
+    const hash = state.activePage === 'page-verify'
+      ? '#verify'
+      : state.activePage === 'page-formulas'
+        ? '#formulas'
+        : '#design';
     if (window.location.hash !== hash) {
       history.replaceState(null, '', hash);
     }
@@ -231,6 +246,8 @@ function switchPage(pageId, updateHash = true) {
 
   if (state.activePage === 'page-verify') {
     recomputePage2();
+  } else if (state.activePage === 'page-formulas') {
+    renderFormulaPanels();
   } else {
     renderPage1Results();
   }
@@ -1764,37 +1781,52 @@ function deleteNamedLocalProject() {
 }
 
 /* __OFFLINE_STRIP_UI_START__ */
+function openFormulaPasswordModal() {
+  const pwModal = $('formula-pw-modal');
+  const pwInput = $('input-formula-pw');
+  const pwErr = $('pw-error-msg');
+  if (!pwModal) return;
+  pwModal.style.display = 'flex';
+  if (pwErr) pwErr.style.display = 'none';
+  if (pwInput) {
+    pwInput.value = '';
+    setTimeout(() => pwInput.focus(), 40);
+  }
+}
+
 function buildFormulaCardGridHtml(title, inputNote, cards) {
   return `
-    <div class="formula-vault-head">
-      <h2>${escHtml(title)}</h2>
-      <span class="badge badge-ok">已授權解鎖（列印報告與本機離線檔自動排除）</span>
-    </div>
-    ${inputNote ? `<div class="formula-input-legend"><strong>已知直接輸入參數：</strong>${escHtml(inputNote)}</div>` : ''}
-    <div class="formula-cards-grid">
-      ${cards.map(c => `
-        <div class="formula-card">
-          <h3>${escHtml(c.title)}</h3>
-          <div class="formula-eq-list">
-            ${(c.eqsHtml || []).map(eqHtml => `<div class="formula-eq math-expr">${eqHtml}</div>`).join('')}
+    <div class="panel-card formula-vault-panel">
+      <div class="formula-vault-head">
+        <h2>${escHtml(title)}</h2>
+        <span class="badge badge-ok">標準數學分式 · 所有非輸入符號皆具閉合定義</span>
+      </div>
+      ${inputNote ? `<div class="formula-input-legend"><strong>已知直接輸入參數：</strong>${escHtml(inputNote)}</div>` : ''}
+      <div class="formula-cards-grid">
+        ${cards.map(c => `
+          <div class="formula-card">
+            <h3>${escHtml(c.title)}</h3>
+            <div class="formula-eq-list">
+              ${(c.eqsHtml || []).map(eqHtml => `<div class="formula-eq math-expr">${eqHtml}</div>`).join('')}
+            </div>
+            <div class="formula-note">${escHtml(c.note)}</div>
           </div>
-          <div class="formula-note">${escHtml(c.note)}</div>
-        </div>
-      `).join('')}
+        `).join('')}
+      </div>
     </div>
   `;
 }
 
 function renderFormulaPanels() {
   const btn = $('btn-formula-toggle');
-  const p1Panel = $('p1-formula-panel');
-  const p2Panel = $('p2-formula-panel');
+  const navStep = $('nav-formulas-step');
+  const unifiedWrap = $('unified-formula-container');
   const dtHeading = $('dt-zoom-tab-heading');
 
   if (isOfflineFormulaStripped()) {
     if (btn) btn.remove();
-    if (p1Panel) p1Panel.remove();
-    if (p2Panel) p2Panel.remove();
+    if ($('nav-page-formulas')) $('nav-page-formulas').remove();
+    if ($('page-formulas')) $('page-formulas').remove();
     return;
   }
 
@@ -1802,8 +1834,11 @@ function renderFormulaPanels() {
   const vault = unlocked ? getUnlockedFormulas() : null;
 
   if (btn) {
-    btn.textContent = isFormulaUnlocked() ? '🔓 公式已解鎖 (點擊鎖定)' : '🔒 公式已鎖定';
+    btn.textContent = isFormulaUnlocked() ? '🔓 公式已解鎖 (點擊鎖定)' : '🔒 公式頁面';
     btn.classList.toggle('btn-formula-unlocked', isFormulaUnlocked());
+  }
+  if (navStep) {
+    navStep.textContent = isFormulaUnlocked() ? '3' : '🔒';
   }
 
   if (dtHeading) {
@@ -1812,23 +1847,34 @@ function renderFormulaPanels() {
       : '死區時間轉態放大波形（計入一次側與二次側等效節點電容耦合放電）';
   }
 
-  if (p1Panel) {
+  if (unifiedWrap) {
     if (unlocked && vault) {
-      p1Panel.style.display = 'block';
-      p1Panel.innerHTML = buildFormulaCardGridHtml(vault.p1Title, vault.p1InputNote, vault.p1Cards);
+      unifiedWrap.innerHTML = `
+        <div class="formula-page-banner">
+          <div>
+            <h2>AHB Flyback 完整設計推導與穩態損耗數學公式總覽（全系統整合）</h2>
+            <p>涵蓋第一部分「規格最佳化與元件合成（第 1～4 節）」與第二部分「實選零件穩態波形、ILm 負電流控制、ZVS 轉態與全損耗（第 5～8 節）」；列印報告與儲存本機離線網頁時皆自動排除本頁所有公式。</p>
+          </div>
+          <button type="button" id="btn-lock-from-page3" class="btn">🔒 立即鎖定公式</button>
+        </div>
+        ${buildFormulaCardGridHtml(vault.p1Title, vault.p1InputNote, vault.p1Cards)}
+        ${buildFormulaCardGridHtml(vault.p2Title, vault.p2InputNote, vault.p2Cards)}
+      `;
+      $('btn-lock-from-page3')?.addEventListener('click', () => {
+        lockFormulas();
+        renderPage1Results();
+        recomputePage2();
+        renderFormulaPanels();
+      });
     } else {
-      p1Panel.style.display = 'none';
-      p1Panel.innerHTML = '';
-    }
-  }
-
-  if (p2Panel) {
-    if (unlocked && vault) {
-      p2Panel.style.display = 'block';
-      p2Panel.innerHTML = buildFormulaCardGridHtml(vault.p2Title, vault.p2InputNote, vault.p2Cards);
-    } else {
-      p2Panel.style.display = 'none';
-      p2Panel.innerHTML = '';
+      unifiedWrap.innerHTML = `
+        <div class="formula-locked-gate">
+          <h3>🔒 完整數學公式總覽頁面目前為加密鎖定狀態</h3>
+          <p>本頁面整合全部 AHB Flyback 規格合成、Peak Load 防飽和、IC 負激磁電流控制（CrM + 輕載/低壓 DCM）、5 狀態 ZVS 死區轉態、二次側結電容抽流振鈴及 Steinmetz 鐵損／開關損耗之上下分式數學模型。<br/>請輸入授權密碼解鎖檢視。</p>
+          <button type="button" id="btn-unlock-from-page3" class="btn btn-primary">輸入密碼解鎖全部公式</button>
+        </div>
+      `;
+      $('btn-unlock-from-page3')?.addEventListener('click', openFormulaPasswordModal);
     }
   }
 }
@@ -1942,13 +1988,15 @@ function bindEvents() {
         lockFormulas();
         renderPage1Results();
         recomputePage2();
-      } else if (pwModal) {
-        pwModal.style.display = 'flex';
-        if (pwErr) pwErr.style.display = 'none';
-        if (pwInput) {
-          pwInput.value = '';
-          setTimeout(() => pwInput.focus(), 40);
-        }
+        renderFormulaPanels();
+      } else {
+        openFormulaPasswordModal();
+      }
+    });
+
+    $('nav-page-formulas')?.addEventListener('click', () => {
+      if (!isFormulaUnlocked()) {
+        openFormulaPasswordModal();
       }
     });
 
@@ -1965,6 +2013,7 @@ function bindEvents() {
         closePwModal();
         renderPage1Results();
         recomputePage2();
+        switchPage('page-formulas');
       } else if (pwErr) {
         pwErr.style.display = 'block';
         pwInput?.select();
@@ -2004,6 +2053,7 @@ function bindEvents() {
   });
   window.addEventListener('hashchange', () => {
     if (window.location.hash === '#verify') switchPage('page-verify', false);
+    else if (window.location.hash === '#formulas' && !isOfflineFormulaStripped()) switchPage('page-formulas', false);
     else if (window.location.hash === '#design') switchPage('page-design', false);
   });
 
@@ -2391,6 +2441,8 @@ function init() {
 
   if (window.location.hash === '#verify') {
     switchPage('page-verify', false);
+  } else if (window.location.hash === '#formulas' && !isOfflineFormulaStripped()) {
+    switchPage('page-formulas', false);
   }
 }
 
