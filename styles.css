@@ -1746,3 +1746,162 @@ table.eng-table th.num {
     display: none !important;
   }
 }
+
+/* __OFFLINE_STRIP_CSS_START__ */
+/* ---------- Textbook Stacked Mathematical Typography ---------- */
+.formula-input-legend {
+  font-size: 11.5px;
+  color: #334155;
+  background: #FFFFFF;
+  border: 1px dashed #93C5FD;
+  border-radius: 6px;
+  padding: 8px 11px;
+  margin-bottom: 12px;
+  line-height: 1.55;
+}
+
+.formula-eq.math-expr {
+  font-family: 'Cambria Math', 'Times New Roman', 'STIX Two Math', Georgia, serif;
+  font-size: 14.5px;
+  color: #0F172A;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-left: 3.5px solid #2563EB;
+  padding: 8px 12px;
+  border-radius: 5px;
+  line-height: 2.1;
+  display: block;
+}
+
+.math-expr var {
+  font-style: italic;
+  font-weight: 600;
+  color: #1E3A8A;
+}
+
+.math-expr .mv {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.math-expr sub {
+  font-family: var(--font-sans);
+  font-size: 0.70em;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 0;
+  vertical-align: -0.32em;
+  color: #334155;
+  margin-left: 0.5px;
+}
+
+.math-expr sup {
+  font-family: var(--font-sans);
+  font-size: 0.72em;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 0;
+  vertical-align: 0.58em;
+  color: #1D4ED8;
+  margin-left: 1px;
+}
+
+.math-expr .m-txt {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  color: #334155;
+}
+
+/* Stacked Fraction: Numerator on top, horizontal vinculum bar, Denominator below */
+.math-expr .mf {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  vertical-align: middle;
+  text-align: center;
+  margin: 2px 4px;
+  line-height: 1.25;
+}
+
+.math-expr .mf-n {
+  padding: 0 5px 2px 5px;
+  border-bottom: 1.4px solid #0F172A;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.math-expr .mf-d {
+  padding: 2px 5px 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+/* Radical / Square Root with top vinculum overbar */
+.math-expr .mr {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+  margin: 1px 2px;
+}
+
+.math-expr .mr-s {
+  font-size: 1.25em;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 0.5px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.math-expr .mr-b {
+  border-top: 1.35px solid #0F172A;
+  padding: 1px 4px 0 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Definite Integral with upper/lower bounds */
+.math-expr .m-int {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 0.95;
+  margin: 0 3px;
+}
+
+.math-expr .m-int-sup,
+.math-expr .m-int-sub {
+  font-size: 0.68em;
+  font-family: var(--font-sans);
+}
+
+.math-expr .m-int-sym {
+  font-size: 1.35em;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.math-expr .m-p {
+  font-size: 1.22em;
+  font-weight: 400;
+  color: #334155;
+  margin: 0 1px;
+}
+
+.math-expr .m-brace {
+  font-size: 1.35em;
+  font-weight: 600;
+  color: #2563EB;
+  margin-right: 4px;
+}
+
+/* __OFFLINE_STRIP_CSS_END__ */

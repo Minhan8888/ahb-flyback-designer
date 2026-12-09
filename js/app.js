@@ -1764,18 +1764,19 @@ function deleteNamedLocalProject() {
 }
 
 /* __OFFLINE_STRIP_UI_START__ */
-function buildFormulaCardGridHtml(title, cards) {
+function buildFormulaCardGridHtml(title, inputNote, cards) {
   return `
     <div class="formula-vault-head">
       <h2>${escHtml(title)}</h2>
       <span class="badge badge-ok">已授權解鎖（列印報告與本機離線檔自動排除）</span>
     </div>
+    ${inputNote ? `<div class="formula-input-legend"><strong>已知直接輸入參數：</strong>${escHtml(inputNote)}</div>` : ''}
     <div class="formula-cards-grid">
       ${cards.map(c => `
         <div class="formula-card">
           <h3>${escHtml(c.title)}</h3>
           <div class="formula-eq-list">
-            ${c.eqs.map(eq => `<div class="formula-eq">${escHtml(eq)}</div>`).join('')}
+            ${(c.eqsHtml || []).map(eqHtml => `<div class="formula-eq math-expr">${eqHtml}</div>`).join('')}
           </div>
           <div class="formula-note">${escHtml(c.note)}</div>
         </div>
@@ -1814,7 +1815,7 @@ function renderFormulaPanels() {
   if (p1Panel) {
     if (unlocked && vault) {
       p1Panel.style.display = 'block';
-      p1Panel.innerHTML = buildFormulaCardGridHtml(vault.p1Title, vault.p1Cards);
+      p1Panel.innerHTML = buildFormulaCardGridHtml(vault.p1Title, vault.p1InputNote, vault.p1Cards);
     } else {
       p1Panel.style.display = 'none';
       p1Panel.innerHTML = '';
@@ -1824,7 +1825,7 @@ function renderFormulaPanels() {
   if (p2Panel) {
     if (unlocked && vault) {
       p2Panel.style.display = 'block';
-      p2Panel.innerHTML = buildFormulaCardGridHtml(vault.p2Title, vault.p2Cards);
+      p2Panel.innerHTML = buildFormulaCardGridHtml(vault.p2Title, vault.p2InputNote, vault.p2Cards);
     } else {
       p2Panel.style.display = 'none';
       p2Panel.innerHTML = '';
@@ -1898,7 +1899,7 @@ async function downloadOfflineStandaloneHtml() {
       .replace(/<!--[\s]*__OFFLINE_STRIP_START__[\s]*-->[\s\S]*?<!--[\s]*__OFFLINE_STRIP_END__[\s]*-->/g, '')
       .replace(/<link[^>]*fonts\.googleapis\.com[^>]*>\s*/gi, '')
       .replace(/<link[^>]*fonts\.gstatic\.com[^>]*>\s*/gi, '')
-      .replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, () => `<style>\n${cssRaw}\n</style>`)
+      .replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, () => `<style>\n${cssRaw.replace(/\/\* __OFFLINE_STRIP_CSS_START__ \*\/[\s\S]*?\/\* __OFFLINE_STRIP_CSS_END__ \*\//g, '')}\n</style>`)
       .replace(/<script[^>]*src=["']js\/app\.js["'][^>]*><\/script>/i, () => `<script>\n${combinedJs}\n</script>`);
 
     const blob = new Blob([outHtml], { type: 'text/html;charset=utf-8' });
